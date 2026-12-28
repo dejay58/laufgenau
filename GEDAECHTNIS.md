@@ -453,3 +453,24 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
 - ⏳ Nutzer: Einladungsmail in TestFlight-App annehmen (gleiche Apple-ID),
   App installieren. Bekannte Alt-Duplikate von BetaTestern (6 Stk., gleicher
   Nutzer) wurden nicht angefasst.
+
+### 2026-12-28 (20) — Zweite interne Tester-Email (Judith): API-Grenzen geklärt
+- Nutzerwunsch: leitzjudith@gmail.com als zweite interne Tester-Email,
+  sofern für sie kein kostenpflichtiger Zugang nötig ist.
+- ✅ Prinzip geklärt: Nur der Kontoinhaber zahlt das Developer-Programm;
+  Team-Einladung + TestFlight-Nutzung sind für Eingeladene kostenlos
+  (Apple-ID genügt). Weitergeleitete Einladungsmail des Kontoinhabers
+  würde nicht funktionieren (Einladung hängt an dessen Tester-Datensatz).
+- ❌ Versuch 1 (API): BetaTester direkt in interne Gruppe -> 409
+  "Tester(s) cannot be assigned" (kein ASC-Teammitglied).
+- ❌ Versuch 2 (API): User-Einladung per API -> 403 (users-Ressource
+  erlaubt kein CREATE; Einladungen nur via ASC-UI).
+- ➡️ **Nächster Schritt (Nutzer, 1 Min.):** App Store Connect ->
+  Users and Access -> People -> + -> Name Judith Leitz, o. g. E-Mail,
+  Rolle Developer (für Tests üblich, jederzeit entfernbar), App-Zugriff
+  LaufGenau. Sie nimmt die Team-Einladung per Mail an (kostenlos).
+  Danach Agent: BetaTester anlegen + zur Gruppe "LaufGenau Intern"
+  hinzufügen -> ihre TestFlight-Einladungsmail geht raus.
+- 🔑 `.p8` wurde für diese Versuche per FTPS von /LaufApp/certs/ geholt
+  (Nutzerwunsch "jederzeit Zugriff" funktioniert damit) und danach lokal
+  wieder vernichtet; FTP-Kopie bleibt bestehen.
