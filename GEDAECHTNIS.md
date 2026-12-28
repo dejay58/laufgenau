@@ -188,6 +188,29 @@
 - ✅ Lokal vorbereitet: `git init -b main`, Commit `4b6742c`
   (39 Dateien), Secret-Scan vor Commit sauber, 1 MB / 125 MB.
 
+### 2026-12-28 (8) — GitHub-Session: Repo erstellt, CI grün, Token entsorgt
+- ✅ Repo **`dejay58/laufgenau`** (privat) angelegt, Code gepusht.
+  Ausschließlich Operationen an diesem Repo; keine anderen Projekte
+  aufgelistet/angesehen/berührt. Kein persistierender Agenten-Key erstellt.
+- ⚠️ CI-Lauf 1/2: `macos-14` wurde sofort `cancelled` (Runner-Label 2026
+  nicht mehr verfügbar) → auf `macos-latest` umgestellt.
+- ⚠️ CI-Lauf 3: App kompilierte, aber 2 Tests rot:
+  1. **Echter Bug:** `GarminCourseEncoder.courseId` nutzte `(hash * 33)`
+     (trappende Multiplikation) statt `&*` → Overflow-Crash im Test.
+     Gefixt (`&*` + `hash.magnitude`).
+  2. Elevation-Test: geglättete Spannweite ist 8,0 (nicht 10) → Erwartung korrigiert.
+- ✅ **CI-Lauf 4 GRÜN** (`e8c8c9a`): Build + alle 7 Unit-Tests bestanden.
+- ⚠️ Beobachtung: Simulator-Log warnt „could not load class
+  LaufGenau.SwiftUISceneDelegate" — beim ersten echten Device-Start
+  (TestFlight) prüfen, ob die App sichtbar startet (Info.plist-Thema).
+- 🍎 **TestFlight blockiert (erwartet):** 0 Secrets im Repo. Nötig vom
+  Nutzer: Apple-Developer-Anmeldung ($99/Jahr, Web/iPhone) → danach
+  App-Store-Connect-API-Key + Signing (.p12/Profil) als Repo-Secrets;
+  Upload-Schritt wird dann im Workflow vervollständigt (aktuell TODO-Gate).
+- 🔑 Token lag nur flüchtig in `/tmp` der Sandbox und wird unmittelbar
+  nach diesem Push gelöscht; **Nutzer wurde aufgefordert, den Token
+  sofort zu widerrufen** (er stand im Chat).
+
 <!-- Neue Einträge immer HIER oberhalb dieser Zeile anhängen. -->
 
 ## 4. Zugangsdaten & Konten (nur Verweise!)
