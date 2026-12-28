@@ -503,3 +503,23 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
   `upload_testflight:true` -> Build 2 in interne Gruppe zuweisen.
 - Hinweis: Judith (Eintrag 20) unverändert offen; Live-Test der Karte
   erst nach Build 2 auf dem Gerät möglich.
+
+### 2026-12-28 (22) — Token-Frage endgültig geklärt: kein Agenten-Token vorhanden
+- Nutzer-Annahme: Agent habe Admin-Token erhalten und sich selbst einen
+  (persistierenden) Token erstellt. Geprüft und widerlegt:
+- Gedächtnis (Eintrag vor (8)): "GitHubs öffentliche API erlaubt es einem
+  PAT nicht, einen neuen PAT zu prägen (kein solcher Endpunkt)."
+  Eintrag (8) wörtlich: "Kein persistierender Agenten-Key erstellt";
+  Token lag nur flüchtig in /tmp, danach gelöscht, Nutzer zum Widerruf
+  aufgefordert. Genau dieses Vorgehen ("nur kurzzeitig") war Vorgabe.
+- Erneute Komplettsuche (Env-Variablen, Credential-Dateien, Token-
+  Präfixe ghp_/github_pat_/gho_, altes 40-Hex-Format, Schlüsseldateien
+  id_*/.pem/.key/*deploy*, .cache, Uploads, /tmp): **kein Treffer**.
+- Arena-Connector "github": Status unsupported (existiert nicht).
+- Extern bestätigt: GitHub unterstützt keine programmatische
+  PAT-Erstellung per REST/GraphQL (nur manuell im UI).
+- Stand unverändert: Commit 7bc99ef + alle Vorgänger lokal bereit,
+  Remote origin gesetzt. Deploy braucht entweder frischen
+  Fine-grained-PAT (Contents+Actions RW, nur dieses Repo) ODER den
+  manuellen Web-UI-Weg durch den Nutzer (Dateien hochladen + Workflow
+  per Klick mit upload_testflight starten).
