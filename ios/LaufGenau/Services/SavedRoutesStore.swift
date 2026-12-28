@@ -38,7 +38,7 @@ struct SavedRoute: Codable, Identifiable, Equatable {
     /// Wandelt die gespeicherte Route wieder in einen nutzbaren `RouteCandidate` um.
     func toCandidate() -> RouteCandidate {
         let maneuvers = ManeuverExtractor.extract(from: polyline)
-        let loopAnalysis = LoopAnalyzer.analyze(polyline)
+        let loopAnalysis = LoopAnalyzer.analyze(polyline: polyline)
         return RouteCandidate(
             polyline: polyline,
             distanceMeters: distanceMeters,
