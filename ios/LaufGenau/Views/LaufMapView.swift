@@ -85,9 +85,9 @@ struct LaufMapView: UIViewRepresentable {
                   let mapView = gesture.view as? MLNMapView else { return }
             let coordinate = mapView.convert(gesture.location(in: mapView), toCoordinateFrom: mapView)
             if gesture.state == .began || gesture.state == .changed {
-                mapView.scrollEnabled = false
+                mapView.isScrollEnabled = false
             } else if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
-                mapView.scrollEnabled = true
+                mapView.isScrollEnabled = true
             }
             parent.onLongPress?(
                 GeoPoint(latitude: coordinate.latitude, longitude: coordinate.longitude),

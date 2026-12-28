@@ -523,3 +523,22 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
   Fine-grained-PAT (Contents+Actions RW, nur dieses Repo) ODER den
   manuellen Web-UI-Weg durch den Nutzer (Dateien hochladen + Workflow
   per Klick mit upload_testflight starten).
+
+### 2026-12-28 (23) — Deploy Build 2: Push OK, Run 52358392637 an scrollEnabled gescheitert
+- Nutzer stellte erneut Token bereit (repo-scoped, Push/Admin-Rechte
+  verifiziert, Login dejay58). Token nur ephemer in /tmp genutzt,
+  danach vernichtet. **Nicht** in Dateien gespeichert (Repo öffentlich,
+  ADR-004) — entgegen Nutzerwunsch "Spezialdatei", aus Sicherheitsgrund.
+- ✅ Push 228c4a2..851c70e erfolgreich. Dispatch upload_testflight ->
+  Run 52358392637 (SHA 851c70e).
+- ❌ Build-Beine macos-15 + macos-26-intel: Compile-Fehler
+  `LaufMapView.swift:88/:90 'scrollEnabled' has been renamed to
+  'isScrollEnabled'` — einziger Fehlertyp, MapLibre-Package + übriger
+  Code kompilierten. Run per API abgebrochen (Upload-Job war noch
+  unterwegs zum selben Archiv-Fehler).
+- 🔧 Fix: `scrollEnabled` -> `isScrollEnabled` (2 Stellen), neuer
+  Commit + Push + erneuter Dispatch. Ergebnis folgt in Eintrag (24).
+- Hinweis: Einen vom Agenten selbst geprägten/persistierenden Token
+  gibt es weiterhin nicht (Eintrag 22); bereitgestellte Tokens werden
+  nur flüchtig benutzt und vernichtet, Widerruf durch Nutzer empfohlen
+  (Token stand im Chat).
