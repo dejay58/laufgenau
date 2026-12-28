@@ -310,3 +310,15 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
 - ⏳ Offen: App-Record in App Store Connect + API-Key (.p8/IDs) durch
   Nutzer; dann GitHub-Secrets setzen (6 Stück), Repo öffentlich, Push,
   manueller Upload-Lauf.
+
+### 2026-12-28 (12) — App-Store-Connect-API-Key + App-Record verifiziert
+- ✅ API-Key erhalten: Key-ID `6HY4PNG3LP`, Issuer-ID vom Nutzer,
+  `.p8` (EC P-256) in `certs/` (gitignored, 0600) abgelegt.
+- ✅ **Live-Test gegen ASC-API (JWT ES256): 200 OK.** App-Record
+  existiert bereits: App-ID `6853180868`, Name `LaufGenau`,
+  Bundle-ID `com.laufgenau.app`.
+- ✅ Alle 6 GitHub-Secrets liegen jetzt lokal bereit (p12-b64, Cert-
+  Passwort, Profil-b64, Key-ID, Issuer-ID, .p8-PEM).
+- ⏳ Finale Kette braucht erneut kurz den GitHub-Token: Repo öffentlich
+  stellen, Commits pushen, Secrets per API setzen, Workflow manuell mit
+  upload_testflight=true starten, Fehler iterieren bis Build verarbeitet ist.
