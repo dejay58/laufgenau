@@ -1,0 +1,4 @@
+edges=166 shape_parts=248 Gesamtlaenge=4.81 km
+Surface: {'paved_smooth': '4.27 km (88.7%)', 'paved': '0.54 km (11.3%)'}
+Road class: {'service_other': '2.72 (56.5%)', 'residential': '1.85 (38.4%)', 'secondary': '0.25 (5.1%)'}
+Busy-Anteil: 5.1 %

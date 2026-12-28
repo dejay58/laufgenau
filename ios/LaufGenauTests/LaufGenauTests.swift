@@ -1,0 +1,124 @@
+import XCTest
+@testable import LaufGenau
+
+/// Kern-Logik ohne Netzwerk/Hardware: Distanzen, Höhen-Glättung,
+/// Generator-Konvergenz (FakeProvider), Manöver, Lauf-Fortschritt, Garmin-Encoder.
+final class LaufGenauTests: XCTestCase {
+
+    // MARK: Helfer
+
+    private func offset(_ p: GeoPoint, eastMeters: Double, northMeters: Double) -> GeoPoint {
+        GeoPoint(
+            latitude: p.latitude + northMeters / 111_320,
+            longitude: p.longitude + eastMeters / (111_320 * cos(p.latitude * .pi / 180))
+        )
+    }
+
+    private struct FakeProvider: RoutingProvider {
+        func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] { waypoints }
+        func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
+            Array(repeating: 0, count: max(1, polyline.count))
+        }
+    }
+
+    // MARK: Tests
+
+    func testHaversineOneDegreeLatitude() {
+        let d = haversineMeters(GeoPoint(latitude: 48, longitude: 16),
+                                GeoPoint(latitude: 49, longitude: 16))
+        XCTAssertEqual(d, 111_195, accuracy: 150)
+    }
+
+    func testElevationStatsFlatAndHill() {
+        let flat = ElevationStats.gainAndRange(heights: [100, 100, 100, 100, 100])
+        XCTAssertEqual(flat.gain, 0, accuracy: 0.01)
+        XCTAssertEqual(flat.range, 0, accuracy: 0.01)
+
+        let hill = ElevationStats.gainAndRange(heights: [0, 2, 4, 6, 8, 10, 10, 10])
+        XCTAssertGreaterThan(hill.gain, 4)
+        XCTAssertLessThan(hill.gain, 12)
+        XCTAssertEqual(hill.range, 10, accuracy: 1.5)
+    }
+
+    func testGeneratorConvergesWithFakeProvider() async {
+        let start = GeoPoint(latitude: 0, longitude: 0)
+        let request = RouteRequest(start: start, targetDistanceMeters: 2000,
+                                   maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+                                   surface: .mixed, trafficAvoidance: 0)
+        let generator = RouteGenerator(provider: FakeProvider())
+        let loop = await generator.generateLoop(for: request, headingDegrees: 30)
+        XCTAssertNotNil(loop)
+        if let loop {
+            let length = polylineLengthMeters(loop)
+            XCTAssertEqual(length, 2000, accuracy: 60) // ±3 % mit Polygon-Fakeprovider
+        }
+    }
+
+    func testManeuverExtractorOnSquare() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var points: [GeoPoint] = []
+        // Quadrat 100 m, Punkte alle 20 m, geschlossen
+        let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0), (0.0, 0.0)]
+        for side in 0..<4 {
+            let (x1, y1) = corners[side]; let (x2, y2) = corners[side + 1]
+            for step in 0..<5 {
+                let t = Double(step) / 5
+                points.append(offset(origin, eastMeters: x1 + (x2 - x1) * t,
+                                     northMeters: y1 + (y2 - y1) * t))
+            }
+        }
+        points.append(offset(origin, eastMeters: 0, northMeters: 0))
+        let maneuvers = ManeuverExtractor.extract(from: points)
+        XCTAssertGreaterThanOrEqual(maneuvers.count, 3)
+    }
+
+    func testRunEngineProgressAndOffRoute() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let route = (0...5).map { offset(origin, eastMeters: Double($0) * 100, northMeters: 0) }
+        let engine = RunEngine(route: route, maneuvers: [])
+        let t0 = Date()
+
+        let middle = engine.update(with: LocationFix(point: offset(origin, eastMeters: 250, northMeters: 0), timestamp: t0))
+        XCTAssertFalse(middle.isOffRoute)
+        XCTAssertEqual(middle.remainingMeters, 250, accuracy: 30)
+
+        let off = engine.update(with: LocationFix(point: offset(origin, eastMeters: 260, northMeters: 120), timestamp: t0.addingTimeInterval(5)))
+        XCTAssertTrue(off.isOffRoute)
+        XCTAssertFalse(off.offRouteAlert) // erst nach 10 s Alarm
+
+        let stillOff = engine.update(with: LocationFix(point: offset(origin, eastMeters: 260, northMeters: 120), timestamp: t0.addingTimeInterval(20)))
+        XCTAssertTrue(stillOff.offRouteAlert)
+    }
+
+    func testTraceAttributeAggregationWithIndexSlicing() {
+        // lengths sind NICHT 1:1 zu edges — Länge kommt aus begin..<end.
+        let edges = [
+            TraceAttributeScorer.Edge(surface: "compacted", roadClass: "track",
+                                      beginShapeIndex: 0, endShapeIndex: 2),
+            TraceAttributeScorer.Edge(surface: "paved_smooth", roadClass: "secondary",
+                                      beginShapeIndex: 2, endShapeIndex: 3),
+        ]
+        let result = TraceAttributeScorer.aggregate(
+            edges: edges, lengths: [1.0, 1.0, 2.0],
+            busyRoadClasses: ["secondary"]
+        )
+        XCTAssertEqual(result.surface["compacted"] ?? 0, 0.5, accuracy: 0.001)
+        XCTAssertEqual(result.surface["paved_smooth"] ?? 0, 0.5, accuracy: 0.001)
+        XCTAssertEqual(result.busy, 0.5, accuracy: 0.001)
+    }
+
+    func testGarminEncoderFlattens() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let polyline = (0..<10).map { offset(origin, eastMeters: Double($0) * 50, northMeters: 0) }
+        let candidate = RouteCandidate(
+            polyline: polyline, distanceMeters: 450,
+            elevationGainMeters: 0, elevationRangeMeters: 0,
+            surfaceShares: nil, busyRoadShare: nil,
+            maneuvers: [Maneuver(pointIndex: 5, distanceAlongMeters: 250, kind: .right, instructionDE: "Rechts abbiegen")]
+        )
+        let payload = GarminCourseEncoder().encode(candidate)
+        XCTAssertEqual(payload.points.count, 30)      // 10 Punkte × 3 Zahlen
+        XCTAssertEqual(payload.turns, [5, 2])         // Punkt 5, rechts
+        XCTAssertEqual(payload.totalMeters, 450)
+    }
+}

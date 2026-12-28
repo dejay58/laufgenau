@@ -1,0 +1,8 @@
+# Build & IDE
+.build/ DerivedData/ *.xcworkspace/xcuserdata/ Pods/ node_modules/ dist/ build/
+# Secrets — NIE einchecken (s. GEDAECHTNIS §4)
+.env .env.* *.p12 *.mobileprovision credentials* *.key
+# OS / Allgemein
+.DS_Store Thumbs.db
+# Große Daten -> FTP-Auslagerung (GEDAECHTNIS §6), nicht ins Git
+*.mbtiles *.osm.pbf dem/ tiles/

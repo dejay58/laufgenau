@@ -1,0 +1,57 @@
+
+== Prater (flach) — Start (48.218, 16.393), Ziel 5000 m ==
+  Richtung 30°:
+    Iter 1: scale=1.150 geroutet= 4855.2 m (Ziel 5000)
+    Iter 2: scale=1.475 geroutet= 6298.7 m (Ziel 5000)
+    Iter 3: scale=1.312 geroutet= 5445.8 m (Ziel 5000)
+    Iter 4: scale=1.231 geroutet= 5108.0 m (Ziel 5000)
+    Iter 5: scale=1.191 geroutet= 4958.5 m (Ziel 5000)
+    Iter 6: scale=1.211 geroutet= 5022.8 m (Ziel 5000)
+    -> 5022.8 m (Fehler +22.8 m, OK), Höhe: Anstieg roh 119.0 m / geglättet 44.2 m, Spannweite 23.0 m
+  Richtung 150°:
+    Iter 1: scale=1.150 geroutet= 4902.1 m (Ziel 5000)
+    Iter 2: scale=1.475 geroutet= 6561.4 m (Ziel 5000)
+    Iter 3: scale=1.312 geroutet= 5715.6 m (Ziel 5000)
+    Iter 4: scale=1.231 geroutet= 5306.7 m (Ziel 5000)
+    Iter 5: scale=1.191 geroutet= 5153.7 m (Ziel 5000)
+    Iter 6: scale=1.170 geroutet= 5038.4 m (Ziel 5000)
+    Iter 7: scale=1.160 geroutet= 4953.5 m (Ziel 5000)
+    Iter 8: scale=1.165 geroutet= 5016.4 m (Ziel 5000)
+    -> 5016.4 m (Fehler +16.4 m, OK), Höhe: Anstieg roh 113.0 m / geglättet 51.4 m, Spannweite 31.0 m
+  Richtung 270°:
+    Iter 1: scale=1.150 geroutet= 5651.4 m (Ziel 5000)
+    Iter 2: scale=0.825 geroutet= 4171.4 m (Ziel 5000)
+    Iter 3: scale=0.987 geroutet= 4881.2 m (Ziel 5000)
+    Iter 4: scale=1.069 geroutet= 5261.0 m (Ziel 5000)
+    Iter 5: scale=1.028 geroutet= 5064.6 m (Ziel 5000)
+    Iter 6: scale=1.008 geroutet= 4994.3 m (Ziel 5000)
+    -> 4994.3 m (Fehler -5.7 m, OK), Höhe: Anstieg roh 92.0 m / geglättet 28.0 m, Spannweite 21.0 m
+  BESTE: 4994.3 m — GPX: prototype/results/beste_prater.gpx
+
+== Schoenbrunn (hügelig) — Start (48.1845, 16.311), Ziel 5000 m ==
+  Richtung 30°:
+    Iter 1: scale=1.150 geroutet= 6496.6 m (Ziel 5000)
+    Iter 2: scale=0.825 geroutet= 3670.2 m (Ziel 5000)
+    Iter 3: scale=0.987 geroutet= 4226.7 m (Ziel 5000)
+    Iter 4: scale=1.069 geroutet= 6177.3 m (Ziel 5000)
+    Iter 5: scale=1.028 geroutet= 6184.0 m (Ziel 5000)
+    Iter 6: scale=1.008 geroutet= 6136.5 m (Ziel 5000)
+    Iter 7: scale=0.998 geroutet= 4246.6 m (Ziel 5000)
+    Iter 8: scale=1.003 geroutet= 4256.5 m (Ziel 5000)
+    -> 4256.5 m (Fehler -743.5 m, nicht im Korridor), Höhe: Anstieg roh 65.0 m / geglättet 28.2 m, Spannweite 55.0 m
+  Richtung 150°:
+    Iter 1: scale=1.150 geroutet= 4871.9 m (Ziel 5000)
+    Iter 2: scale=1.475 geroutet= 7432.0 m (Ziel 5000)
+    Iter 3: scale=1.312 geroutet= 7211.3 m (Ziel 5000)
+    Iter 4: scale=1.231 geroutet= 5560.3 m (Ziel 5000)
+    Iter 5: scale=1.191 geroutet= 5017.1 m (Ziel 5000)
+    -> 5017.1 m (Fehler +17.1 m, OK), Höhe: Anstieg roh 87.0 m / geglättet 60.6 m, Spannweite 57.0 m
+  Richtung 270°:
+    Iter 1: scale=1.150 geroutet= 5981.4 m (Ziel 5000)
+    Iter 2: scale=0.825 geroutet= 4749.3 m (Ziel 5000)
+    Iter 3: scale=0.987 geroutet= 5250.5 m (Ziel 5000)
+    Iter 4: scale=0.906 geroutet= 5022.4 m (Ziel 5000)
+    -> 5022.4 m (Fehler +22.4 m, OK), Höhe: Anstieg roh 54.0 m / geglättet 7.8 m, Spannweite 18.0 m
+  BESTE: 5017.1 m — GPX: prototype/results/beste_schoenbrunn.gpx
+
+Fertig. Ergebnisse: prototype/results/ergebnisse.json

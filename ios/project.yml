@@ -1,0 +1,50 @@
+# XcodeGen — das .xcodeproj wird in GitHub Actions generiert (kein Mac nötig).
+# Erzeugt per:  cd ios && xcodegen generate
+name: LaufGenau
+options:
+  bundleIdPrefix: com.laufgenau
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+targets:
+  LaufGenau:
+    type: application
+    platform: iOS
+    sources:
+      - path: LaufGenau
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.laufgenau.app
+        PRODUCT_NAME: LaufGenau
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: LaufGenau/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  LaufGenauTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LaufGenauTests
+    dependencies:
+      - target: LaufGenau
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.laufgenau.app.tests
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: "YES"
+schemes:
+  LaufGenau:
+    build:
+      targets:
+        LaufGenau: all
+        LaufGenauTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - LaufGenauTests
+    archive:
+      config: Release

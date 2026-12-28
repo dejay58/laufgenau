@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TODO: id durch die UUID aus dem eigenen Garmin-Developer-Konto ersetzen
+     (connect.garmin.com -> Developer Programs -> Connect IQ). Ohne SDK/CI hier
+     nicht kompiliert verifiziert — erster Build erfolgt in M4. -->
+<iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
+    <iq:application entry="LaufGenauApp"
+                    id="00000000-0000-0000-0000-000000000000"
+                    type="watch-app"
+                    name="@Strings.AppName">
+        <iq:products>
+            <iq:product advertisingType="maps-less" id="vivoactive5"/>
+        </iq:products>
+        <iq:permissions>
+            <iq:uses id="Position"/>
+            <iq:uses id="ActivityRecording"/>
+            <iq:uses id="Communications"/>
+        </iq:permissions>
+        <iq:properties/>
+    </iq:application>
+</iq:manifest>

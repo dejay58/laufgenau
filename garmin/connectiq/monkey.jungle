@@ -1,0 +1,4 @@
+# Connect-IQ-Projektdatei (Skeleton, M0) — Build erst mit SDK in M4 verifiziert.
+base.sourcePath = source
+base.resourcePath = res
+project.manifest = manifest.xml

@@ -1,0 +1,178 @@
+# PLAN.md — LaufGenau: exakte Rundlauf-Routen (Arbeitsname)
+
+Stand: 2026-12-28. Entscheidungen & Gedächtnis: siehe `GEDAECHTNIS.md`.
+
+## 1. Zielbild
+
+> Standort Wien, 07:00. Nutzer: „5,0 km, flach (< 50 m), möglichst
+> Schotter/Waldweg, Hauptstraßen meiden." → App zeigt **3 Rundkurs-
+> Vorschläge** mit Distanz (z. B. 5,02 km), Höhenprofil, Surface-Anteilen
+> (60 % Schotter, 30 % Asphalt, 10 % unbekannt) und Verkehrsanteil.
+> Pin an einen Parkweg gezogen → Strecke wird längs der Wege neu geroutet,
+> alle Werte aktualisieren live. Start → Stimme: 50 m vor jeder Abbiegung
+> „Links abbiegen", Warnung bei Abweichung, „Noch 500 m". Uhr zeichnet den
+> Lauf auf (Phase 1) bzw. vibriert an Abbiegungen (Phase 2).
+
+## 2. Karten & Routing: OSM statt Google (ADR-001)
+
+| Kriterium | OpenStreetMap + eigene Engine | Google Maps Routes-API |
+|---|---|---|
+| Wald-/Schotterwege (surface) | ✅ Kernstärke | ❌ kaum |
+| „Nur unbefestigt / nur Schotter" | ✅ über surface-Tags + Kostenprofile | ❌ nicht abbildbar |
+| „Hauptstraße meiden (weich)" | ✅ Straf-Faktoren statt Verbot | ⚠️ nur Ausschluss |
+| Rundkurs (loop) exakter Länge | ✅ eigene Generierung (s. §4) | ❌ kein Loop-Modus |
+| Kosten | 0 € (public/self-hosted) | pro Request, Key nötig |
+| Höhen | DEM (Copernicus/SRTM), Valhalla `elevation_interval` | Elevation-API (extra Kosten) |
+
+**Stack-Vorschlag:** Anzeige: MapLibre GL (iOS) mit OSM-Vektorkacheln
+(OpenFreeMap/MapTiler/Stadia, später eigener Tileserver). Routing hinter
+`RoutingProvider`-Interface: Start mit öffentlichem Valhalla/OSRM bzw.
+OpenRouteService, Ziel Selbst-Hosting (Valhalla- oder BRouter-Docker auf
+kleinem VPS) — dann sind alle Kostenprofile frei einstellbar.
+Valhalla kann bereits u. a. `use_hills=0` („Hügel vermeiden") und
+Faktoren zum Bevorzugen/Meiden bestimmter Wege [Valhalla API].
+
+## 3. Eingaben des Nutzers
+
+- **Start:** aktueller GPS-Standort (Default) oder Karten-Pin/Homestead.
+- **Distanz:** Slider/Eingabe, z. B. 5,0 km (± Korridor 0,5–1 %).
+- **Höhenbudget:** „max. Höhenunterschied" — wir zeigen beides:
+  Gesamtanstieg **und** Max−Min; Filter wahlweise auf beides (Default:
+  Gesamtanstieg ≤ Wert **und** Spannweite ≤ Wert).
+- **Oberfläche (Preset + Stärke):**
+  - `Nur befestigt` (Asphalt/Pflaster bevorzugt, unbefestigt hart meiden)
+  - `Nur Schotterweg` (compacted/gravel bevorzugt)
+  - `Unbefestigt/Waldweg bevorzugt` (dirt/path/track)
+  - `Gemischt` (Neutral)
+- **Verkehr (Stärke-Slider, weich!):**
+  - `Verkehrsarm bevorzugt`: Straf-Faktor auf trunk/primary/secondary +
+    high maxspeed — wird nur genutzt, wenn es keinen flachen Umweg gibt.
+  - `Stark meiden`: sehr hoher Faktor / faktisches Verbot außer Start/Ziel.
+- Weitere Hebel später: Beleuchtung, „Wasser/Grün in der Nähe", Treppen meiden.
+
+## 4. Wie der exakte Rundkurs entsteht (Kern-Algorithmus)
+
+1. **Kandidaten erzeugen (Variantenvielfalt):**
+   a) ORS/GraphHopper `round_trip` falls Engine es kann;
+   b) eigenes Verfahren: 2–4 Zwischen-Wegpunkte auf Kreis/Ellipse in
+      zufälliger Himmelsrichtung um den Start (Radius ≈ Ziel/2π·Korrektur
+      fürs Straßennetz), Segmente per Routing-Engine verbinden;
+   c) „Out-and-back"-Va
+riante: ferner Punkt in eine Richtung, zurück zum Start.
+2. **Distanz kalibrieren:** Skalierungsfaktor per Bisektion anpassen
+   (Wegpunkte radial hinaus/rück), bis geroutete Länge im Korridor
+   (Default ±0,5 %, z. B. 5,00 km → 4,975–5,025 km). Maximal ~8 Runden.
+3. **Bewerten (Scoring):** jede Kandidatenrunde:
+   - Distanzfehler (hartes Ziel, größtes Gewicht)
+   - Höhenprofil: DEM-Sampling (z. B. Copernicus 30 m), Gesamtanstieg &
+     Spannweite gegen Budget
+   - Surface-Anteile aus OSM-Tags je Segment (asphalt / compacted=Schotter /
+     dirt-unpaved / unbekannt) gegen Preset
+   - Verkehrsanteil: % auf primary/trunk/secondary bzw. maxspeed ≥ 50
+   - Kurven/Abbiegeanzahl, Anteil auf Wegen ohne Oberfläche
+4. **Auswahl:** 3 beste, möglichst unterschiedliche Rundkurse anzeigen
+   (Standardradius, Richtung, Form), mit allen Kennzahlen transparent.
+5. **Kein Treffer im Korridor:** automatisch Präferenzen schrittweise
+   lockern (Höhenbudget +10 m etc.) und Nutzer fragen, statt still zu
+   verschlechtern.
+
+## 5. Oberfläche bearbeiten (Editor)
+
+- Karte mit Route; **Pins**: Start (fixierbar) + Zwischenpunkte.
+- Pin ziehen → Segmente links/rechts werden neu geroutet (snap-to-path);
+  Pin tippen/entfernen, „+ Wegpunkt" per Tippen auf Karte, Undo.
+- Live-Badges: Distanz, Gesamtanstieg, Surface-Balken, Verkehrsanteil.
+- Zielpunkt: „Auf exakt X km trimmen" — App schlägt kleine Schleife/
+  Ellbogen-Abkürzung vor, bis geroutete Distanz stimmt.
+- Jede Änderung versioniert; „Zurücksetzen" auf Generator-Vorschlag.
+
+## 6. Lauf-Modus: Ansagen wie ein Navi
+
+- Vorab Manöverliste aus der Routengeometrie (Richtungswechsel an
+  Kreuzungen ≥ ~30°): Text + Distanz.
+- CoreLocation (Background, akkurat), Fortschritt = nächster Punkt auf
+  der Polyline (Suchfenster nach vorne), Distanz-zum-Ziel live.
+- **Ansagen** (AVSpeechSynthesizer, deutsch, + Vibration/Haptik):
+  „In 50 Metern links abbiegen", „Jetzt rechts", km-Zwischenstände,
+  „Noch X Meter bis ins Ziel", bei Zielankunft Glückwunsch + Ist-Werte.
+- **Off-Route:** > ~40 m Abstand für ~10 s → „Route verlassen, bitte
+  zurück Richtung …" (kein Zwangs-Reroute; optional später Rückweg-
+  Ansage zum nächsten Routenpunkt).
+- Endfeinabgleich: Ist-Distanz weicht durch Abkürzungen ab → App sagt z. B.
+  „Noch 120 m: einmal um den Block" oder zeigt Ziel-Schleife auf der Karte.
+- Sperrbildschirm-/Kopfhörer-tauglich; große Pause-Stop-Taster.
+
+## 7. Garmin Vivoactive 5 — ehrliche Zweistufigkeit (ADR-002)
+
+- **Wahrheit:** VA5 kann keine nativen Courses/GPX-Routen. GPX-Export
+  allein bringt **keine** Ansagen auf der Uhr.
+- **Phase 1 (MVP):** Handy spricht, VA5 zeichnet parallel einen normalen
+  Lauf auf (kein Connect-IQ nötig). Route zusätzlich als GPX/FIT teilbar.
+- **Phase 2:** Eigene Connect-IQ-App auf der VA5 (Linie selbst zeichnen,
+  Vibrations-Abbiegehinweise, Off-Route-Vibration, Restdistanz-Anzeige)
+  + Übergabe der Kursdaten vom iPhone über Garmin Connect IQ Mobile SDK
+  (via Garmin-Connect-App-Brücke). Lauf wird als normaler Lauf in
+  Garmin Connect gespeichert. Aufwand: mittel-hoch, eigener Sub-Plan nötig.
+- NICHT versprechen: direkte GPX-Übertragung wie bei Forerunner 965 etc.
+
+## 8. Technik-Architektur (iOS nativ, sobald bestätigt)
+
+- **App:** SwiftUI + MapLibre GL Native (OSM-Vektorstyles), CoreLocation,
+  AVSpeechSynthesizer, SwiftData (lokale Routen), HealthKit optional.
+- **Module:** `Map/RoutingProvider`, `RouteGenerator` (Kandidaten+
+  Kalibrierung+Scoring), `ElevationService` (DEM), `RunEngine`
+  (Fortschritt/Manöver/Off-Route/Voice), `Editor`, `GarminBridge`.
+- **Backend (optional, austauschbar):** Docker-Compose mit Valhalla/
+  BRouter + OSM-Extract AT-Wien/AT, DEM-Tiles. Public APIs nur zum Starten.
+- **Web-Prototyp (falls gewählt):** Leaflet/MapLibre im Browser, gleiche
+  Generator-Logik in TypeScript — dient zum Algorithmus-Testen in Wien,
+  bevor Swift gebaut wird. Kein Ersatz fürs echte Hintergrund-GPS.
+
+## 9. Verteilung: App Store vs. Direktinstallation
+
+- **Ohne Apple Developer ($99/Jahr):** kostenlose Xcode-Signierung →
+  nur ~7 Tage gültig, mühsam. Oder Web-PWA (kein Store), aber
+  Hintergrund-GPS/Voice/Garmin-Bridge stark eingeschränkt.
+- **Mit Apple Developer:** TestFlight (90 Tage, bis 10.000 Tester) oder
+  Ad-hoc mit UDID (bis 100 Geräte) — für Eigengebrauch am bequemsten.
+- **Empfehlung:** Code von Anfang an Store-tauglich bauen (keine privaten
+  APIs), Verteilung erst nach MVP entscheiden. UDID-Direkt **nur** wenn
+  es den Alltag wirklich erleichtert (TestFlight ist meist praktischer).
+
+## 10. Meilensteine (nach Nutzerentscheidungen 2026-12-28)
+
+- **M0 ✅ Gerüst + Prototyp-Beweis:** Repo-Struktur, Gedächtnis, Plan,
+  XcodeGen, CI-Workflow, Garmin-Vertrag — plus Generator gegen echte
+  OSM-Daten in Wien getestet (5/6 im Korridor, Details
+  `docs/PROTOTYP_M0.md`).
+- **M1 (teilweise ✅):** Standort-Manager + echte Rundkurs-Erzeugung in
+  der App vorhanden. Offen: MapLibre-Kartenansicht, erster CI-Build auf
+  TestFlight (nach Apple-Developer + Secrets).
+- **M2 (Logik ✅):** Generator + Kalibrierung + Höhen-Scoring +
+  Manöver/RunEngine als Services mit Unit-Tests. Surface/Verkehr kommt
+  verifiziert aus Valhalla `trace_attributes` (Details
+  `docs/PROTOTYP_M0.md` §7) — `TraceAttributeScorer` ist eingebaut.
+  Offen nur: Feinschliff der Preset-Gewichte gegen die OSRM-Routenwahl
+  (eigene Engine/penalties ggf. später).
+- **M3:** Editor (Pins ziehen/hinzufügen/löschen, Live-Kennzahlen,
+  Trim-to-exact).
+- **M4 (Garmin, priorisiert):** VA5 Connect-IQ-App (Kurslinie zeichnen,
+  Abbiege-Vibration, Off-Route, Restdistanz) + Mobile-SDK-Übertragung
+  vom iPhone; Lauf als normaler Lauf in Garmin Connect.
+- **M5:** Lauf-Modus Handy-Sprache (AVSpeechSynthesizer) + Off-Route.
+- **M6:** Feinschliff: gespeicherte Routen, Favoriten, GPX-Export, Härtung.
+
+## 11. Risiken & Grenzen
+
+- OSM-`surface` lückenhaft → Anteile sind Schätzung (mit „unbekannt").
+- DEM-Höhen ≠ echte Wegehöhe (Brücken/Tunnel) → Höhenbudget großzügig
+  kommunizieren.
+- Öffentliche Routing-APIs: Rate-Limits/Key; für Dauerbetrieb self-hosten.
+- GPS-Genauigkeit: „genau" gilt für die geplante Strecke, Lauf-Ist kann
+  abweichen (Distanzen durch Appen/Biegen) — App zeigt Ist vs. Plan.
+
+## 12. Nächster Schritt
+
+Offene Nutzer-Entscheidungen (s. Fragenchat): Startbasis (Web-Prototyp
+vs. direkt nativ), Garmin-Priorität, Routing-Budget, Apple-Verteilung.
+Danach: M0 starten und im Gedächtnis protokollieren.

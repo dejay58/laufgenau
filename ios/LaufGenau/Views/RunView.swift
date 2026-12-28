@@ -1,0 +1,117 @@
+import Combine
+import SwiftUI
+
+/// Lauf-Modus (M5): Standort-Fixes → RunEngine → Stimme + Anzeige.
+/// Ansagen: Abbiegehinweis bei 50 m und kurz vor der Abbiegung,
+/// Off-Route-Warnung, Zielankunft. Garmin-Übertragung folgt in M4
+/// (Payload unten wird schon im echten Format erzeugt und angezeigt).
+final class RunSessionViewModel: ObservableObject {
+    @Published private(set) var statusLine = "Bereit"
+    @Published private(set) var remainingText = "–"
+    @Published private(set) var nextInstruction = "–"
+    @Published private(set) var isRunning = false
+
+    private let candidate: RouteCandidate
+    private let locationManager: LocationManager
+    private let voice = VoiceNavigator()
+    private var engine: RunEngine?
+    private var cancellable: AnyCancellable?
+    private var announced50: Set<Int> = []
+    private var announcedNow: Set<Int> = []
+    private var finishedSpoken = false
+
+    init(candidate: RouteCandidate, locationManager: LocationManager) {
+        self.candidate = candidate
+        self.locationManager = locationManager
+    }
+
+    func start() {
+        engine = RunEngine(route: candidate.polyline, maneuvers: candidate.maneuvers)
+        announced50 = []; announcedNow = []; finishedSpoken = false
+        isRunning = true
+        statusLine = "Lauf läuft …"
+        voice.speak("Lauf gestartet. Noch \(Int(candidate.distanceMeters)) Meter.")
+        cancellable = locationManager.$lastFix
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] fix in self?.handle(fix) }
+        locationManager.startUpdating()
+    }
+
+    func stop() {
+        isRunning = false
+        cancellable?.cancel()
+        locationManager.stopUpdating()
+        statusLine = "Lauf beendet"
+    }
+
+    private func handle(_ fix: LocationFix) {
+        guard let engine, isRunning else { return }
+        let progress = engine.update(with: fix)
+        remainingText = String(format: "%.0f m", progress.remainingMeters)
+
+        if progress.offRouteAlert {
+            statusLine = "⚠️ Route verlassen — bitte zur Strecke zurück"
+            voice.speak("Achtung, Route verlassen. Bitte zur Strecke zurücklaufen.")
+        }
+
+        if let maneuver = progress.nextManeuver, let dist = progress.distanceToNextManeuver {
+            nextInstruction = "\(maneuver.instructionDE) in \(Int(dist)) m"
+            if dist <= 50, dist > 10, !announced50.contains(maneuver.pointIndex) {
+                announced50.insert(maneuver.pointIndex)
+                voice.announceTurn(kind: maneuver.kind, inMeters: dist)
+            } else if dist <= 10, !announcedNow.contains(maneuver.pointIndex) {
+                announcedNow.insert(maneuver.pointIndex)
+                voice.announceTurn(kind: maneuver.kind, inMeters: dist)
+            }
+        } else {
+            nextInstruction = "Geradeaus weiter"
+        }
+
+        if progress.remainingMeters <= 10, !finishedSpoken {
+            finishedSpoken = true
+            statusLine = "🎉 Ziel erreicht!"
+            voice.speak("Ziel erreicht. Gut gelaufen!")
+        }
+    }
+
+    /// Zeigt das echte Garmin-Payload (COURSE_FORMAT.md) zur Kontrolle.
+    var garminPayloadInfo: String {
+        let payload = GarminCourseEncoder().encode(candidate)
+        return "Garmin-Kurs bereit: \(payload.totalMeters) m, \(payload.points.count / 3) Punkte, \(payload.turns.count / 2) Abbiegungen (Übertragung in M4)"
+    }
+}
+
+struct RunView: View {
+    let candidate: RouteCandidate
+    @StateObject private var session: RunSessionViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    init(candidate: RouteCandidate) {
+        self.candidate = candidate
+        _session = StateObject(wrappedValue: RunSessionViewModel(candidate: candidate, locationManager: LocationManager()))
+    }
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text(session.statusLine).font(.title3)
+            Text(session.remainingText).font(.system(size: 64, weight: .bold))
+            Text("noch übrig").foregroundStyle(.secondary)
+            Text(session.nextInstruction).font(.title2)
+            Spacer()
+            if session.isRunning {
+                Button("Stoppen", role: .destructive) { session.stop() }
+                    .font(.title2)
+            } else {
+                Button("Lauf starten") { session.start() }
+                    .font(.title2)
+            }
+            Text(session.garminPayloadInfo)
+                .font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding()
+        .navigationTitle("Lauf")
+        .onDisappear { session.stop() }
+    }
+}

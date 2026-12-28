@@ -1,0 +1,221 @@
+# GEDAECHTNIS.md — LaufGenau (Arbeitsname)
+
+> **Zweck:** Dauerhaftes Projektgedächtnis. Jede Anweisung des Nutzers, jede
+> Entscheidung, jeder Erfolg, jeder Misserfolg, jede Änderung und jeder
+> Zugangsdaten-*Verweis* (keine Klartext-Passwörter!) wird hier mit Datum
+> festgehalten — so, dass auch in einem Jahr noch exakt rekonstruierbar ist,
+> was getan wurde, warum, und was offen ist.
+>
+> **Regel für alle künftigen Sitzungen:** Diese Datei ZUERST lesen, nach jeder
+> Arbeits­einheit einen datierten Eintrag anhängen, niemals alte Einträge
+> umschreiben (nur ergänzen/durchstreichen mit Datum).
+
+- **Angelegt:** 2026-12-28 (Europe/Vienna)
+- **Letzte Aktualisierung:** 2026-12-28
+- **Ordnerbudget:** `laufgenau/` darf **max. 125 MB** groß werden (siehe §6).
+
+---
+
+## 1. Nutzer-Anweisungen (wörtlich/sinngemäß, datiert fortlaufend)
+
+### 2026-12-28 — Erstanweisung
+- iPhone-App bauen, die den eigenen Standort kennt.
+- Karten-/Routing-Zugriff: Google Maps **oder** OpenStreetMap — Auswahl dem
+  Agenten überlassen, was besser ist.
+- Kernfunktion: „Ich möchte 5 km laufen" sagen → App erzeugt eine Strecke,
+  bei der man nach Rückkehr **genau** (Zielwert) 5 km gelaufen ist.
+- Höhenbedingung beispielhaft: **< 50 m Höhenunterschied** einstellbar.
+- Oberflächen-Auswahl: unbefestigt laufen / nur Straße (befestigt) /
+  Schotterweg — wählbar.
+- Verkehrs-Modus: viel befahrene Straßen **nicht hart ausschließen, aber
+  vermeiden / nur gering nutzen** (weiches Vermeiden). Zweiter Modus:
+  viel befahrene Straßen möglichst ganz vermeiden.
+- Erstellte Route soll über die Oberfläche (UI) **editierbar** sein.
+- Während des Laufens: **Sprachansagen wie ein Navi**, wann wo abgebogen
+  wird, um auf der Route zu bleiben.
+- Wenn möglich: Route auf **Garmin Vivoactive 5** übertragen, sodass auch
+  **die Uhr** die Route ansagt.
+- Benutzerfreundlich. Nicht-App-Store-taugliche Direktverteilung mit
+  UDID-Abfrage ist erlaubt, **aber nur, wenn sie große Vorteile bringt**.
+- Agent darf/soll bei Ideen nachfragen.
+- GitHub-Zugangsdaten werden später bereitgestellt.
+- Diese Gedächtnis-Datei anlegen (Anweisungen, Erfolge, Misserfolge,
+  Zugangsdaten dauerhaft speichern).
+- Projektordner max. 125 MB; bei Überschreiten selbstständig alte
+  ungenutzte Dateien löschen bzw. noch benutzte große Dateien auf einen
+  FTP-Server auslagern. FTP-Zugangsdaten werden später bereitgestellt.
+
+## 2. Entscheidungen (ADR)
+
+### ADR-001 (2026-12-28): OpenStreetMap statt Google Maps
+- **Entscheidung:** OSM-Daten + MapLibre-Karten auf dem Handy; Routing-
+  Engine austauschbar (Valhalla / OpenRouteService / BRouter / OSRM).
+- **Gründe:** Nur OSM enthält flächendeckend `surface`-Tags
+  (asphalt/paved/compacted=Schotter/dirt=unbefestigt), Wegtypen
+  (path/track/footway) und Straßenklassen — Voraussetzung für „nur
+  Schotterweg" und „viel befahrene Straße meiden". Google Routes wäre
+  kostenpflichtig (API-Key/Quota), deckt Waldwege für Lauf-Routing kaum ab
+  und kennt kein Rundkurs-Zielmaß. Keine laufenden Lizenzkosten.
+- **Konsequenz:** Routing-Logik hinter einer `RoutingProvider`-Schnittstelle
+  kapseln; Engine später ohne App-Umbau wechselbar.
+
+### ADR-002 (2026-12-28): Garmin Vivoactive 5 hat keine nativen Courses
+- **Befund (Webrecherche 2026-12-28):** VA5 unterstützt keine GPX-Routen/
+  Courses, keine Routenlinie, keine Off-Route-Warnung, keine
+  Distanz-remaining (Garmin-Forum & Händler-Q&A). Ein reiner GPX-Export
+  hätte auf dieser Uhr **keine** Ansage-Funktion.
+- **Entscheidung:** Zweistufig:
+  1. **MVP:** Handy macht die Sprachansage; die VA5 zeichnet parallel
+     (nativ) den Lauf auf.
+  2. **Phase 2:** Eigene kleine **Connect-IQ-Uhren-App** (Linie selbst
+     zeichnen, Vibration bei Abbiegen/Off-Route) + Handy-Brücke über
+     Garmin Connect IQ Mobile SDK. Lauf wird per `ActivityRecording` als
+     normaler Lauf in Garmin Connect gespeichert.
+
+### ADR-003 (2026-12-28): „5 km genau" = Zielmaß mit Iterations-Kalibrierung
+- Routing-Distanzen sind nie aufs Meter exakt per Zufall. Lösung:
+  Kandidaten-Rundkurse generieren und per Bisektions-Kalibrierung so lange
+  skalieren, bis die **geroutete** Distanz im Zielkorridor liegt
+  (Vorgabe: ±0,5–1 %, zusätzlich live Feinabgleich beim Laufen).
+  GPS-Messung beim echten Laufen weicht immer ab — die App zeigt daher
+  Restdistanz live und schlägt am Ende ggf. eine Mini-Schleife vor.
+
+### ADR-004 (2026-12-28): Keine Klartext-Zugangsdaten in dieser Datei
+- Passwörter/Tokens gehören **nicht** in Git/Dateien im Klartext.
+- Hier werden nur **Verweise** geführt (wo liegt das Geheimnis:
+  Passwortmanager / lokale `.env`, die per `.gitignore` ausgeschlossen ist).
+  Zugangsdaten später nur als „empfangen am …, abgelegt in …" notieren.
+
+## 3. Chronologie (Erfolge / Misserfolge)
+
+### 2026-12-28
+- ✅ Projektordner `laufgenau/` angelegt, diese Gedächtnis-Datei, `PLAN.md`,
+  `.gitignore`, Größenprüf-Skript erstellt (Sandbox-Check: < 1 MB).
+- ✅ Webrecherche: VA5-Course-Fähigkeit geklärt (s. ADR-002); Valhalla-
+  Costing (`use_hills`, Faktoren) als Eignung für Höhen-/Wegepräferenzen
+  bestätigt.
+- ⏳ Offen: Nutzer-Entscheidungen zu Startbasis (nativ vs. Web-Prototyp),
+  Garmin-Priorität, Routing-Budget, Apple-Developer-Verteilung.
+- ❌ (keine Misserfolge bisher)
+
+### 2026-12-28 (3) — M0-Gerüst gebaut
+- ✅ `ios/project.yml` (XcodeGen) + SwiftUI-Skeleton: App, Eingabe-
+  Formular (Distanz/Höhe/Surface/Verkehr), Modelle, `RoutingProvider`,
+  `RouteGenerator` (Bisektions-Kalibrierung auf ±0,5 %), `VoiceNavigator`,
+  `GarminCourseEncoder`.
+- ✅ `.github/workflows/ios-ci.yml`: macOS-Runner, Compile-Check ohne
+  Signierung; TestFlight-Schritt als TODO(M1) hinter Secrets gegated.
+  Anleitung: `docs/GITHUB_SETUP.md`.
+- ✅ `garmin/COURSE_FORMAT.md` (Vertrag Handy↔VA5) + Connect-IQ-Skeleton
+  (Manifest mit TODO-UUID, App/View, Strings).
+- ⚠️ **Misserfolg gefunden & behoben:** Workflow-YAML hatte einen
+  Doppelpunkt in einer echo-Zeile („mapping values are not allowed") —
+  per YAML-Validierung erwischt und gefixt. Workflow + project.yml +
+  Info.plist + Garmin-XML jetzt syntaktisch valide.
+- ⚠️ Ehrlich offen: Swift/Monkey-C **nicht kompiliert** (hier keine
+  Xcode-/SDK-Toolchain) — erster Beweis ist der GitHub-Actions-Lauf
+  nach Repo-Anlage; Signing/TestFlight erst mit Apple-Developer-Secrets.
+- ✅ Größe: 116 KB / 125 MB (GRÜN).
+
+### 2026-12-28 (4) — Nutzer: „mach mit absolut allem weiter, was du ohne Zugänge kannst"
+- ✅ **M0-Prototyp gegen echte Daten gelaufen** (Wien, OSRM-Fuß +
+  Valhalla-Höhen): 5/6 Rundkurse im ±25-m-Korridor, bester
+  4.994,3 m (−5,7 m). Bericht: `docs/PROTOTYP_M0.md`, GPX-Dateien in
+  `prototype/results/`.
+- ❌/💡 **Misserfolge & Erkenntnisse aus dem Prototyp:**
+  1. OSRM-Geometrie ist standardmäßig Polyline-String → `geometries=geojson` nötig.
+  2. **DEM-Roh-Anstieg lügt:** Prater roh ~100–119 m, geglättet 28–51 m.
+     Höhenbudget nur auf geglätteten Werten + Schwelle (in
+     `ElevationStats` umgesetzt).
+  3. **Bisektionssprung Schönbrunn:** 0,998→1,008 Skala wechselte das
+     Wegenetz (4.247↔6.137 m). Gegenmittel: Best-so-far + mehrere Seeds.
+  4. Dist*nächste* Runde ≠ beste (60,6 m Anstieg vs. 7,8 m bei 270°) →
+     Ranking: Höhenbudget vor Distanzfehler (`RouteScorer`).
+- ✅ **Swift-Services gebaut:** async `OSRMRoutingProvider`
+  (Endpunkt `routing.openstreetmap.de/routed-foot`, Höhen via
+  Valhalla `/height`), `RouteScorer`, `ManeuverExtractor`,
+  `RunEngine` (Fortschritt/Off-Route mit 10-s-Alarm), `LocationManager`
+  (CoreLocation), ContentView erzeugt jetzt echte 3 Rundkurse.
+- ✅ **Unit-Tests** (`LaufGenauTests`): Haversine, Höhen-Glättung,
+  Generator-Konvergenz mit FakeProvider, Manöver auf Quadrat,
+  RunEngine Off-Route-Timer, Garmin-Encoder. CI fährt Tests jetzt mit
+  (dynamisch gewählter Simulator).
+- ✅ **Garmin:** `CourseTracker.mc` (Fenster-Matching, Restdistanz) ergänzt.
+- ⏳ Weiter offen (braucht Zugänge/CI): erster echter Compile-Lauf,
+  MapLibre-Kartenansicht + Editor-UI (M1/M3), Surface-/Verkehrs-
+  Datenquelle fürs Scoring (Kandidat: Valhalla trace_attributes),
+  Connect-IQ-Build (UUID/SDK), Apple-Developer/TestFlight.
+
+### 2026-12-28 (5) — Surface/Verkehrsdatenquelle gefunden & verifiziert
+- ✅ Valhalla `trace_attributes` liefert pro Edge `surface` + `road_class`.
+  Prater-Prototyproute: 88,7 % paved_smooth / 11,3 % paved, busy 5,1 %.
+- ⚠️ **Beinahe-Fehler abgewendet:** `shape_attributes.length` ist nicht
+  1:1 zu `edges` (248 vs. 166). Korrekt: Edge-Länge = Summe über
+  `[begin_shape_index..<end_shape_index]` — Summe stimmt danach exakt.
+  So in `TraceAttributeScorer` + Unit-Test umgesetzt. Bericht §7 in
+  `docs/PROTOTYP_M0.md` ergänzt. M2-Scoring jetzt komplett aus OSM speisbar.
+
+### 2026-12-28 (6) — Lauf-Modus-UI (M5) gebaut
+- ✅ `RunView` + `RunSessionViewModel`: Start/Stop, Restdistanz live,
+  Abbiege-Ansagen bei 50 m + 10 m, Off-Route-Warnung (10-s-Regel),
+  Ziel-Ansage; Garmin-Payload wird bereits im echten Format erzeugt.
+  Kandidaten in der Liste verlinken direkt in den Lauf-Modus und zeigen
+  jetzt echte Surface-/Verkehrsanteile.
+- Bewusste Grenze: MapLibre-Kartenansicht noch nicht eingebaut
+  (SPM-Version hier nicht verifizierbar → erst nach erstem CI-Build,
+  um den ersten Build nicht an einer geratenen Versionsnummer zu brechen).
+
+<!-- Neue Einträge immer HIER oberhalb dieser Zeile anhängen. -->
+
+## 4. Zugangsdaten & Konten (nur Verweise!)
+
+| Dienst | Zweck | Status | Ablage des Secrets | Notiz |
+|---|---|---|---|---|
+| GitHub | Repo-Hosting | ⏳ Zugang folgt | Passwortmanager des Nutzers (später) | Nur Token/SSH-Key, kein Passwort hier |
+| (künftig) FTP-Server | Auslagerung großer Dateien > Budget | ⏳ Zugang folgt | Passwortmanager des Nutzers (später) | Erst ab >~100 MB relevant |
+| (künftig) Routing-API-Key | ORS/Valhalla/Stadia | ⏳ offen (s. Fragen) | lokale `.env` (gitignored) | Key-ID hier, Wert nie |
+| (künftig) Apple Developer | TestFlight/UDID-Verteilung | ⏳ offen | Passwortmanager | 99 $/Jahr, nur wenn nötig |
+
+## 5. Technische Fakten / Fallstricke (dauerhaft merken)
+
+- VA5: **keine** nativen Courses/GPX-Navigation (ADR-002). Connect-IQ-App:
+  kein Ton, nur Vibration; Linienzeichnung selbst per `Dc.drawLine`.
+- OSM-`surface` ist lückenhaft (viele Wege ohne Tag) → Oberflächen-% immer
+  als Näherung mit „unbekannt"-Anteil anzeigen, nie als Garantie.
+- Offizielle OSM-Kachelserver (`tile.openstreetmap.org`) nicht massiv aus
+  einer App heraus nutzen (Nutzungsrichtlinie) → Kachel-Provider mit Key
+  (OpenFreeMap/MapTiler/Stadia) oder eigener Server.
+- iOS-GPS im Hintergrund + Voice (AVSpeechSynthesizer) funktioniert nativ;
+  eine reine Web-App/PWA kann Hintergrund-GPS nicht zuverlässig.
+- Kostenlose Xcode-Signierung (Personal Team): App läuft nur ~7 Tage,
+  dann neu signieren. Apple Developer Program (99 $/Jahr) nötig für
+  TestFlight (90 Tage) und UDID-Ad-hoc-Verteilung.
+
+## 6. Größenbudget 125 MB — Regeln & Verfahren
+
+1. Nach jeder größeren Arbeits­einheit `./scripts/check_size.sh` ausführen.
+2. **< 100 MB:** Normalbetrieb.
+3. **100–125 MB:** Warnstufe — ungenutzte Artefakte löschen (Builds,
+   Caches, Zwischendateien, `node_modules`, DerivedData — alle per
+   `.gitignore` ausgeschlossen).
+4. **> 125 MB:** Aufräumen ist Pflicht: ① Wegwerfbares löschen,
+   ② noch benötigte große Dateien (z. B. DEM-Tiles, Snapshots) auf den
+   FTP-Server auslagern und hier im Log mit Pfad + Datum vermerken,
+   ③ in der App/Repo nur noch Verweise (URL/Pfad) behalten.
+5. Große Binärdateien grundsätzlich nicht ins Git aufnehmen (Git-LFS bzw.
+   FTP-Auslagerung).
+
+## 7. Antworten auf die Planungsfragen (2026-12-28, erledigt)
+
+1. Startbasis: **Native SwiftUI-iOS-App, gebaut über GitHub Actions —
+   kein Mac nötig.** (XcodeGen + `project.yml`.)
+2. Garmin VA5: **Connect-IQ-Uhren-App sofort priorisieren** (eigener
+   Track ab M1, Datenformat-Vertrag zuerst).
+3. Routing: **Kostenlos mit öffentlichen APIs starten**, Provider-
+   Schnittstelle austauschbar halten.
+4. Verteilung: **GitHub Actions → TestFlight.** Setzt Apple Developer
+   Program + App-Store-Connect-API-Key (Secrets) voraus — beides ohne
+   Mac über Web/iPhone einrichtbar, Zugangsdaten folgen.
+
+Noch offen (keine Blocker fürs Gerüst): GitHub-Zugangsdaten des Nutzers,
+Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.

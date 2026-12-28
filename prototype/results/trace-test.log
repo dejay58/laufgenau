@@ -1,0 +1,4 @@
+Samples=92 edges=166 lengths=248 sum_km=4.81
+surface (km): {'paved_smooth': 3.07, 'paved': 0.53}
+surface Anteile %: {'paved_smooth': 63.9, 'paved': 11.0}
+busy-road Anteil (motorway/trunk/primary/secondary): 6.8 %
