@@ -351,3 +351,19 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
 - 🔧 Fix: iPhone-only (TARGETED_DEVICE_FAMILY=1) + generiertes
   AppIcon-Set inkl. 1024 Marketing-Icon (Assets.xcassets/AppIcon).
   (SDK-Warnung 90725 erst ab April 2027 relevant.)
+
+### 2026-12-28 (16) — TestFlight-Upload erfolgreich, Build VALID
+- ✅ Repo `dejay58/laufgenau` öffentlich gestellt (vorher Secret-Scan sauber).
+- ✅ Alle 6 Apple-Secrets per API gesetzt. Runner-Matrix empirisch:
+  ARM-Pools (latest/15) 15-Min-Queue-Cancels, **Intel-Bein erfolgreich**
+  (Build+Tests) — parallele Matrix statt sequentiellem Fallback.
+- ✅ Upload-Lauf 1: Archiv/Signierung/API OK, Apple-Validierung rot
+  (Icons/Orientierungen) → iPhone-only + AppIcon-Set gefixt.
+- 🎉 **Upload-Lauf 2 erfolgreich** (Intel): Build bei Apple angekommen,
+  ASC-API Status `PROCESSING` → **`VALID`** (Version 1). Nur interne
+  TestFlight-Gruppe, keine External-/Public-Freigabe.
+- 🔑 Lokale Secret-Dateien (Schlüssel/.p12/Passwort/.p8/Base64) nach dem
+  Setzen vernichtet; GitHub-Secrets sind jetzt die Quelle der Wahrheit.
+  Nutzer aufgefordert, den wiederverwendeten GitHub-Token zu widerrufen.
+- ⏳ Nutzer: In ASC TestFlight interne Gruppe + Build zuweisen, dann per
+  TestFlight-App aufs iPhone installieren (Erststart-Check SceneDelegate!).
