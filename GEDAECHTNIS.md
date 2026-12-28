@@ -436,3 +436,20 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
   Nutzer aufgefordert, den wiederverwendeten GitHub-Token zu widerrufen.
 - ⏳ Nutzer: In ASC TestFlight interne Gruppe + Build zuweisen, dann per
   TestFlight-App aufs iPhone installieren (Erststart-Check SceneDelegate!).
+
+### 2026-12-28 (19) — Internal Testing eingerichtet + .p8 auf FTP abgelegt
+- ✅ ASC-API: Interne Gruppe "LaufGenau Intern" erstellt; Kontoinhaber
+  (ACCOUNT_HOLDER/ADMIN, E-Mail = ASC-Username, hier bewusst nicht
+  ausgeschrieben) als BetaTester angelegt + zur Gruppe hinzugefügt.
+- ⚠️ Hürden gelöst: Export-Compliance des Builds fehlte
+  (`usesNonExemptEncryption` null -> false gesetzt, nur Standard-
+  Systemverschlüsselung/HTTPS); alte BetaTester-Duplikate nicht
+  zuweisbar (409) -> frischen Tester über Gruppen-Relation erstellt.
+- ✅ Build 1 der Gruppe zugewiesen (204) + verifiziert (Tester & Build
+  in Gruppe enthalten). Einladungs-E-Mail an die ASC-Adresse ausgelöst.
+- ✅ `.p8` per FTPS nach `/LaufApp/certs/AuthKey_6HY4PNG3LP.p8` (257 B)
+  abgelegt (Nutzerwunsch: sensible Datei dort dauerhaft verfügbar);
+  lokale Kopien (Workspace + Uploads) danach wieder vernichtet.
+- ⏳ Nutzer: Einladungsmail in TestFlight-App annehmen (gleiche Apple-ID),
+  App installieren. Bekannte Alt-Duplikate von BetaTestern (6 Stk., gleicher
+  Nutzer) wurden nicht angefasst.
