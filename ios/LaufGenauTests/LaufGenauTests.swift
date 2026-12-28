@@ -156,6 +156,71 @@ final class LaufGenauTests: XCTestCase {
                        "Noch 500 Meter bis zum Ziel")
     }
 
+    func testLoopAnalyzerSquareIsSimpleLoop() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var points: [GeoPoint] = []
+        let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0), (0.0, 0.0)]
+        for side in 0..<4 {
+            let (x1, y1) = corners[side]
+            let (x2, y2) = corners[side + 1]
+            for step in 0..<5 {
+                let t = Double(step) / 5
+                points.append(offset(origin, eastMeters: x1 + (x2 - x1) * t,
+                                     northMeters: y1 + (y2 - y1) * t))
+            }
+        }
+        points.append(offset(origin, eastMeters: 0, northMeters: 0))
+        let analysis = LoopAnalyzer.analyze(polyline: points)
+        XCTAssertTrue(analysis.isSimpleLoop)
+        XCTAssertEqual(analysis.repeatedEdgeCount, 0)
+    }
+
+    func testLoopAnalyzerOutAndBackIsNotSimpleLoop() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var points: [GeoPoint] = []
+        for step in 0...10 {
+            points.append(offset(origin, eastMeters: Double(step) * 50, northMeters: 0))
+        }
+        for step in (0...9).reversed() {
+            points.append(offset(origin, eastMeters: Double(step) * 50, northMeters: 0))
+        }
+        let analysis = LoopAnalyzer.analyze(polyline: points)
+        XCTAssertFalse(analysis.isSimpleLoop)
+        XCTAssertGreaterThan(analysis.repeatedEdgeCount, 0)
+    }
+
+    func testRankingPrefersSimpleLoopWithinElevationBudget() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let points = [origin, offset(origin, eastMeters: 100, northMeters: 0)]
+        func candidate(distance: Double, gain: Double, simple: Bool) -> RouteCandidate {
+            RouteCandidate(
+                polyline: points, distanceMeters: distance,
+                elevationGainMeters: gain, elevationRangeMeters: gain,
+                surfaceShares: nil, busyRoadShare: nil, maneuvers: [],
+                routeKind: .loopNoTurnaround,
+                loopAnalysis: LoopAnalysis(
+                    repeatedEdgeCount: simple ? 0 : 5,
+                    revisitedCellCount: simple ? 0 : 3,
+                    isSimpleLoop: simple
+                )
+            )
+        }
+        let request = RouteRequest(
+            start: origin, targetDistanceMeters: 5000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0, routeKind: .loopNoTurnaround
+        )
+        let scorer = RouteScorer(provider: FakeProvider())
+        // Einfache Schleife + im Budget schlägt kürzere, aber doppelte/hügelige Strecken.
+        let best = candidate(distance: 5100, gain: 40, simple: true)
+        let repeated = candidate(distance: 5000, gain: 10, simple: false)
+        let hilly = candidate(distance: 5000, gain: 90, simple: true)
+        let ranked = scorer.ranked([repeated, hilly, best], for: request)
+        XCTAssertEqual(ranked.first?.distanceMeters, 5100)
+        XCTAssertTrue(ranked.first?.loopAnalysis.isSimpleLoop == true)
+        XCTAssertLessThanOrEqual(ranked.first?.elevationGainMeters ?? .infinity, 50)
+    }
+
     func testGarminEncoderFlattens() {
         let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
         let polyline = (0..<10).map { offset(origin, eastMeters: Double($0) * 50, northMeters: 0) }

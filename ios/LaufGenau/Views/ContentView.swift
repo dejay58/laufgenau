@@ -154,7 +154,10 @@ struct ContentView: View {
                                 Text(String(format: "Anstieg ~%.0f m · Spannweite ~%.0f m · %d Abbiegestellen · %@",
                                             candidate.elevationGainMeters, candidate.elevationRangeMeters,
                                             candidate.maneuvers.count,
-                                            candidate.hasTurnaround ? "mit Wendepunkt" : "ohne Wenden"))
+                                            candidate.loopAnalysis.isSimpleLoop ? "echte Runde" : "Straßen wiederholen sich")
+                                    + (candidate.elevationGainMeters <= maxElevationMeters
+                                       && candidate.elevationRangeMeters <= maxElevationMeters
+                                       ? "" : " · über Höhenbudget!"))
                                     .font(.footnote).foregroundStyle(.secondary)
                                 if let shares = candidate.surfaceShares {
                                     let top = shares.sorted { $0.value > $1.value }.first
@@ -288,11 +291,32 @@ struct ContentView: View {
         )
         lastRequest = request
         let generator = RouteGenerator(provider: provider)
-        let loops = await generator.generateCandidates(for: request)
         let scorer = RouteScorer(provider: provider)
+        let loops = await generator.generateCandidates(for: request)
         var candidates: [RouteCandidate] = []
         for loop in loops { candidates.append(await scorer.score(polyline: loop, for: request)) }
-        results = scorer.ranked(candidates, for: request)
+        var ranked = scorer.ranked(candidates, for: request)
+
+        // Höhenbudget und "echte Runde" sind Vorgaben, keine Wünsche:
+        // Erfüllt kein Kandidat beides, werden automatisch weitere
+        // Richtungen erzeugt und mitbewertet.
+        let elevationOK: (RouteCandidate) -> Bool = {
+            $0.elevationGainMeters <= request.maxElevationGainMeters
+                && $0.elevationRangeMeters <= request.maxElevationRangeMeters
+        }
+        let needsMore = ranked.isEmpty
+            || !ranked.contains(where: elevationOK)
+            || (request.routeKind == .loopNoTurnaround
+                && !ranked.contains { $0.loopAnalysis.isSimpleLoop })
+        if needsMore {
+            let extraHeadings: [Double] = request.routeKind == .loopNoTurnaround
+                ? [30, 90, 150, 210, 270, 330]
+                : [90, 210, 330]
+            let extraLoops = await generator.generateCandidates(for: request, headings: extraHeadings)
+            for loop in extraLoops { candidates.append(await scorer.score(polyline: loop, for: request)) }
+            ranked = scorer.ranked(candidates, for: request)
+        }
+        results = ranked
         generationFailed = results.isEmpty
     }
 }

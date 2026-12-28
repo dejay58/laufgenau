@@ -83,6 +83,7 @@ struct RouteCandidate {
     var busyRoadShare: Double?                  // Anteil auf stark befahrenen Straßen (0…1)
     var maneuvers: [Maneuver]
     var routeKind: RouteKind = .loopNoTurnaround
+    var loopAnalysis: LoopAnalysis = LoopAnalysis()
 
     /// Enthält die Strecke eine Kehrtwendung (≥150°)? Für die
     /// Auswahl "Echte Runde (ohne Wenden)" ist das das Ausschlusskriterium.

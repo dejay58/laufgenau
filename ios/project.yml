@@ -29,7 +29,7 @@ targets:
         INFOPLIST_FILE: LaufGenau/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "3"
+        CURRENT_PROJECT_VERSION: "4"
   LaufGenauTests:
     type: bundle.unit-test
     platform: iOS

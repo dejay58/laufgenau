@@ -88,8 +88,10 @@ struct RouteDetailView: View {
             statBadge(
                 title: "Abbiegestellen",
                 value: "\(candidate.maneuvers.count)",
-                detail: "davon Hinweise ab ~28°",
-                ok: true
+                detail: candidate.loopAnalysis.isSimpleLoop
+                    ? "Echte Runde: keine Straße doppelt"
+                    : "Route wiederholt Straßen/Punkte",
+                ok: model.request.routeKind != .loopNoTurnaround || candidate.loopAnalysis.isSimpleLoop
             )
             if let shares = candidate.surfaceShares,
                let top = shares.sorted(by: { $0.value > $1.value }).first {
