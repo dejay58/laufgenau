@@ -146,16 +146,17 @@ riante: ferner Punkt in eine Richtung, zurück zum Start.
   OSM-Daten in Wien getestet (5/6 im Korridor, Details
   `docs/PROTOTYP_M0.md`).
 - **M1 (teilweise ✅):** Standort-Manager + echte Rundkurs-Erzeugung in
-  der App vorhanden. Offen: MapLibre-Kartenansicht, erster CI-Build auf
-  TestFlight (nach Apple-Developer + Secrets).
+  der App vorhanden. MapLibre-Kartenansicht ✅ gebaut (LaufMapView/RouteDetailView,
+  Build 2); erster CI-Build + TestFlight-Upload ✅ (Build 1, VALID).
 - **M2 (Logik ✅):** Generator + Kalibrierung + Höhen-Scoring +
   Manöver/RunEngine als Services mit Unit-Tests. Surface/Verkehr kommt
   verifiziert aus Valhalla `trace_attributes` (Details
   `docs/PROTOTYP_M0.md` §7) — `TraceAttributeScorer` ist eingebaut.
   Offen nur: Feinschliff der Preset-Gewichte gegen die OSRM-Routenwahl
   (eigene Engine/penalties ggf. später).
-- **M3:** Editor (Pins ziehen/hinzufügen/löschen, Live-Kennzahlen,
-  Trim-to-exact).
+- **M3 ✅ (gebaut):** Editor mit zieh-/setzbaren Wegpunkten,
+  Live-Kennzahlen, Höhenprofil, Trim-to-exact (RouteDetailView);
+  Geräte-Test folgt mit Build 2.
 - **M4 (Garmin, priorisiert):** VA5 Connect-IQ-App (Kurslinie zeichnen,
   Abbiege-Vibration, Off-Route, Restdistanz) + Mobile-SDK-Übertragung
   vom iPhone; Lauf als normaler Lauf in Garmin Connect.

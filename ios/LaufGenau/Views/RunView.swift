@@ -10,6 +10,7 @@ final class RunSessionViewModel: ObservableObject {
     @Published private(set) var remainingText = "–"
     @Published private(set) var nextInstruction = "–"
     @Published private(set) var isRunning = false
+    @Published private(set) var currentPoint: GeoPoint?
 
     private let candidate: RouteCandidate
     private let locationManager: LocationManager
@@ -48,6 +49,7 @@ final class RunSessionViewModel: ObservableObject {
     private func handle(_ fix: LocationFix) {
         guard let engine, isRunning else { return }
         let progress = engine.update(with: fix)
+        currentPoint = fix.point
         remainingText = String(format: "%.0f m", progress.remainingMeters)
 
         if progress.offRouteAlert {
@@ -98,6 +100,9 @@ struct RunView: View {
             Text(session.remainingText).font(.system(size: 64, weight: .bold))
             Text("noch übrig").foregroundStyle(.secondary)
             Text(session.nextInstruction).font(.title2)
+            LaufMapView(polyline: candidate.polyline, userLocation: session.currentPoint)
+                .frame(height: 300)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
             Spacer()
             if session.isRunning {
                 Button("Stoppen", role: .destructive) { session.stop() }

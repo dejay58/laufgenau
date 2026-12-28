@@ -474,3 +474,32 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
 - 🔑 `.p8` wurde für diese Versuche per FTPS von /LaufApp/certs/ geholt
   (Nutzerwunsch "jederzeit Zugriff" funktioniert damit) und danach lokal
   wieder vernichtet; FTP-Kopie bleibt bestehen.
+
+### 2026-12-28 (21) — Grafisches gebaut: MapLibre-Karte + Editor + Höhenprofil
+- Nutzer: "app läuft" (Build 1 per TestFlight auf dem Gerät bestätigt),
+  Auftrag: alles Grafische (Karten) einbauen und gleich deployen.
+- ✅ Neu `Views/LaufMapView.swift`: native MapLibre-Karte (SPM
+  maplibre-gl-native-distribution ab 6.0.0, OpenFreeMap-Liberty-Style =
+  OSM-Vektorkacheln, kein API-Key), Routenlinie (weißer Casing + blau),
+  Start-/Wegpunkt-Pins, Live-Position, Kamera-Fit nur bei Routenwechsel.
+- ✅ Neu `Views/RouteDetailView.swift` (M1-Karte + M3-Editor): große Karte,
+  Kennzahlen-Badges (Distanz vs. Zielkorridor, Anstieg/Spannweite vs.
+  Budget, Abbiegestellen, Surface/Verkehr), Höhenprofil-Grafik (DEM via
+  Valhalla), Abbiegehinweis-Liste. Editor: Long-Press zieht Wegpunkt
+  -> OSRM-Neurouting + Rescoring; Tipp-Modus setzt/löscht Wegpunkte;
+  "Auf Ziel-Distanz trimmen" skaliert Wegpunkte iterativ (max. 3 Runden,
+  beste bleibt); Zurücksetzen auf Generator-Vorschlag.
+- ✅ Eingebaut: ContentView zeigt Karten-Vorschau der besten Route und
+  öffnet die Detailansicht; RunView (Lauf-Modus) zeigt Karte mit
+  Routenlinie + Live-Punkt (`currentPoint` im ViewModel).
+- ✅ `project.yml`: MapLibre-Package verdrahtet, Version 0.2.0 / Build 2
+  (Build 1 war bereits in TestFlight). YAML geprüft, Secret-Scan sauber,
+  Klammer-Balance aller Swift-Dateien OK, Projektgröße 2 MB (GRÜN).
+  Kein lokaler Swift-Compiler in der Sandbox -> Beweis erst in CI.
+- ⏳ **Deploy ausstehend:** Sandbox hat keine GitHub-Credentials (Token
+  wurde zuletzt vereinbarungsgemäß vernichtet; kein Helper/gh/Env-Var).
+  Sobald Nutzer frischen Fine-grained-PAT nur für dieses Repo gibt:
+  Push (inkl. 4 unpublizierter Doku-Commits) -> CI-Build -> Dispatch
+  `upload_testflight:true` -> Build 2 in interne Gruppe zuweisen.
+- Hinweis: Judith (Eintrag 20) unverändert offen; Live-Test der Karte
+  erst nach Build 2 auf dem Gerät möglich.

@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Eingabe + Erzeugung (M1/M2-Stand): Standort holen, 3 Rundkurse per
 /// OSRM-Fußrouting erzeugen, mit Höhen & Manövern bewerten und ranken.
-/// Karte/Editor folgen (M1-Karte, M3-Editor) — Logik dafür steht in Services/.
+/// Die beste Route zeigt eine MapLibre-Karten-Vorschau; Antippen öffnet
+/// die Detailansicht mit Karte + Editor (RouteDetailView).
 struct ContentView: View {
     @StateObject private var locationManager = LocationManager()
     @State private var targetKm: Double = 5.0
@@ -12,6 +13,7 @@ struct ContentView: View {
     @State private var isGenerating = false
     @State private var results: [RouteCandidate] = []
     @State private var usedFallbackStart = false
+    @State private var lastRequest: RouteRequest?
 
     var body: some View {
         NavigationStack {
@@ -54,6 +56,13 @@ struct ContentView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                if let best = results.first {
+                    Section("Karte") {
+                        LaufMapView(polyline: best.polyline)
+                            .frame(height: 240)
+                            .listRowInsets(EdgeInsets())
+                    }
+                }
                 Section("Route erzeugen") {
                     Button(isGenerating ? "Erzeuge …" : "3 Rundkurse erzeugen") { generate() }
                         .disabled(isGenerating)
@@ -63,7 +72,11 @@ struct ContentView: View {
                     }
                     ForEach(Array(results.enumerated()), id: \.offset) { index, candidate in
                         NavigationLink {
-                            RunView(candidate: candidate)
+                            if let request = lastRequest {
+                                RouteDetailView(candidate: candidate, request: request)
+                            } else {
+                                RunView(candidate: candidate)
+                            }
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(String(format: "%d.  %.2f km  (Ziel %.1f km)",
