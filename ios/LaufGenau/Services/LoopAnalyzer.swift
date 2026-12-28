@@ -78,8 +78,8 @@ enum LoopAnalyzer {
             }
             accumulated += segment
         }
-        if result.last != polyline.last {
-            result.append(polyline.last)
+        if let end = polyline.last, result.last != end {
+            result.append(end)
         }
         return result
     }
