@@ -4,18 +4,18 @@ name: iOS CI → TestFlight
 # App auf einem macOS-Runner. Das Xcode-Projekt wird per XcodeGen aus
 # ios/project.yml generiert — das .xcodeproj liegt NICHT im Repo.
 #
-# Runner-Fallback (Nutzerhinweis 2026-12-28): Erst macos-latest; wird der
-# Job abgebrochen (Runner busy/label retired) oder schlägt er fehl, läuft
-# automatisch ein zweiter Versuch auf macos-15 (anderer Runner-Pool).
-# WICHTIG: Fallback-Jobs brauchen always() im if — sonst überspringt
-# GitHub sie nach einem fehlgeschlagenen needs-Job automatisch.
-# macos-14 ist 2026 retired (Jobs wurden sofort cancelled).
+# Runner-Strategie (Nutzerhinweis 2026-12-28, empirisch angepasst):
+# macOS-ARM-Pools sind regelmäßig ausgelastet (Jobs werden nach ~15 Min.
+# Queue nicht akquiriert/abgebrochen; sequentielle needs-Fallbacks werden
+# dann trotzdem übersprungen). Daher: Build-Beine parallel auf mehreren
+# Pools — macos-latest (ARM), macos-15 (ARM), macos-26-intel (Intel).
+# Es reicht, wenn ein Bein erfolgreich durchläuft. macos-14 ist retired.
 # Öffentliches Repo: Standard-Runner-Minuten sind für Public Repos kostenlos.
 #
-# Ablauf: Push auf main → Compile-Check + Tests (build, ggf. Fallback).
+# Ablauf: Push auf main → Build-Matrix (Compile + Tests, ohne Signierung).
 #         Manuell (workflow_dispatch, upload=true) → zusätzlich Upload-Job
-#         (läuft, wenn build ODER Fallback erfolgreich war; nur interne
-#         TestFlight-Gruppe — kein External Review, keine Veröffentlichung).
+#         (eigener Runner, nur interne TestFlight-Gruppe — kein External
+#         Review, keine Veröffentlichung).
 # Secrets: siehe docs/GITHUB_SETUP.md.
 
 on:
@@ -30,18 +30,12 @@ on:
 
 jobs:
   build:
-    name: Bauen (macos-latest)
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/build-app
-
-  build-fallback:
-    name: Bauen (Fallback macos-15)
-    needs: build
-    if: ${{ always() && (needs.build.result == 'cancelled' || needs.build.result == 'failure') }}
-    runs-on: macos-15
+    name: Bauen (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -49,9 +43,8 @@ jobs:
 
   upload:
     name: TestFlight-Upload (intern)
-    needs: [build, build-fallback]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.upload_testflight && (needs.build.result == 'success' || needs.build-fallback.result == 'success') }}
-    runs-on: macos-15
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight }}
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       APPLE_CERTIFICATE_P12_B64: ${{ secrets.APPLE_CERTIFICATE_P12_B64 }}

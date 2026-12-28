@@ -332,3 +332,13 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
   nur intern/TestFlight, kein External Review).
 - Repo auf öffentlich gestellt (vorher Secret-Scan sauber, certs/ untracked).
   Alle 6 Secrets per API gesetzt (201er). Nutzer: TestFlight nicht öffentlich.
+
+### 2026-12-28 (14) — ARM-Kapazität + Fallback-Empirie → Parallel-Matrix
+- GitHub-Annotation: "jobs targeting macOS arm64 runners may experience
+  longer queue times" / "not acquired by Runner ... after multiple attempts".
+  macos-latest-ARM-Jobs wurden 2× nach ~15 Min.Queue gecancelt.
+- ⚠️ Sequentieller needs-Fallback wurde trotz always() übersprungen
+  (Run-Cancellation propagiert). **Fix-Architektur v3:** Build als
+  parallele Matrix [macos-latest, macos-15, macos-26-intel] (fail-fast:
+  false); Upload-Job unabhängig (kein needs) auf macos-26-intel —
+  der Intel-Pool ist der "andere" Ausweich-Pool weg von ARM.
