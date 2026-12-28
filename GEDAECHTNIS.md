@@ -561,3 +561,23 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
   FTP-Zugangsdaten nötig) und weist per ASC-API zu + verifiziert.
 - 🔑 GitHub-Token wurde nach Push/Dispatch flüchtig in /tmp genutzt
   und lokal vernichtet; Widerruf durch Nutzer empfohlen (Token im Chat).
+
+### 2026-12-28 (25) — Ablage-Regel bestätigt: nur Verweise, keine Klartext-Secrets
+- Nutzer erneut: alle Zugänge seien schon übermittelt worden und hätten
+  in dieser Datei gespeichert werden sollen.
+- Klarstellung (ADR-004, unverändert): GEDAECHTNIS.md liegt im
+  **öffentlichen** Git-Repo. Klartext-Tokens/Passwörter hier zu speichern
+  würde sie für jeden lesbar machen. Gespeichert werden nur Verweise
+  (wo ein Secret liegt, Zweck, Ablauf/Widerruf), nie die Werte selbst.
+- Was tatsächlich persistent existiert:
+  - GitHub Secrets (server-seitig, nicht auslesbar): .p12, Zertifikat-
+    Passwort, Provisioning-Profil, ASC-API-Key/-Issuer/-ID.
+  - FTP (Nutzerserver): /LaufApp/certs/AuthKey_....p8 als Backup.
+  - Lokal gitignored certs/: nur öffentliche Certs/Profile/CSR.
+- Was bewusst NICHT persistiert wurde (nur flüchtig genutzt, dann
+  vernichtet): GitHub-PATs, FTP-Passwort, lokale .p8-Kopie, .p12/Passwort
+  im Workspace. Prüfung 2026-12-28: kein Token im Workspace, keine
+  /tmp-Reste, easyname nur als Verweis ohne Zugangsdaten in dieser Datei.
+- Konsequenz: Für künftige Aktionen (Push, Dispatch, ASC-Zuweisung)
+  wird jeweils ein kurzlebiger Zugang flüchtig übermittelt/genutzt und
+  danach vernichtet; Widerruf alter Tokens durch Nutzer empfohlen.
