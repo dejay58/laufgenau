@@ -542,3 +542,22 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
   gibt es weiterhin nicht (Eintrag 22); bereitgestellte Tokens werden
   nur flüchtig benutzt und vernichtet, Widerruf durch Nutzer empfohlen
   (Token stand im Chat).
+
+### 2026-12-28 (24) — Build 2 (Karte) erfolgreich zu TestFlight hochgeladen
+- ✅ Run **52361130793** (SHA e274d7a, Dispatch upload_testflight):
+  - TestFlight-Upload-Job: **success** (Archiv + Export + pilot gegen
+    Apple erfolgreich; CI-Beweis, dass MapLibre-Code kompiliert).
+  - Bauen macos-15: **success**; Bauen macos-26-intel: **success**
+    (inkl. Unit-Tests). Bauen macos-latest: cancelled (bekanntes
+    ARM-Runner-Kapazitätsproblem) -> Gesamt-Conclusion "failure"
+    nur dadurch; Upload davon unberührt.
+- ✅ Fix aus (23) verifiziert: `isScrollEnabled` kompiliert in SDK 6.x.
+- ⏳ Apple-seitig: Build 0.2.0 (2) wird verarbeitet (Erfahrung ~Minuten
+  bis VALID). Zuweisung an Gruppe "LaufGenau Intern" steht noch aus:
+  lokal keine .p8 mehr (vernichtet), FTP-Zugang nicht gespeichert.
+  Optionen: (a) Nutzer schaltet in ASC-UI bei der Gruppe "Automatic
+  Distribution" ein oder fügt Build 0.2.0 (2) manuell hinzu;
+  (b) Agent holt .p8 erneut per FTPS von /LaufApp/certs/ (dafür
+  FTP-Zugangsdaten nötig) und weist per ASC-API zu + verifiziert.
+- 🔑 GitHub-Token wurde nach Push/Dispatch flüchtig in /tmp genutzt
+  und lokal vernichtet; Widerruf durch Nutzer empfohlen (Token im Chat).
