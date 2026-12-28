@@ -250,8 +250,34 @@
   lokale Secrets vernichtet, GitHub-Secrets als Quelle der Wahrheit.
 - ⏳ Wartet auf Nutzer: `.p8`-Datei erneut hochladen + ASC-E-Mail →
   Agent richtet Internal-Testing-Gruppe per ASC-API ein (Gruppe +
-  Tester + Build-Zuweisung), danach `.p8` lokal wieder vernichten.
+  Tester + Build-Zuweisung). Nutzerwunsch (2026-12-28): `.p8` nach
+  Erhalt zusätzlich unter `/LaufApp/certs/` auf seinem FTP-Server
+  ablegen (FTPS-Übertragung; Klartext-at-rest-Risiko wurde benannt,
+  Nutzer will sensible Daten dort bewusst gespeichert haben).
+- ✅ **FTP-Backup angelegt (2026-12-28):** `/LaufApp/backups/` enthält
+  Git-Bundle + Projekt-Tar (2026-12-28), `/LaufApp/certs/` Certs-Tar
+  (nur öffentliche Certs/Profile/CSR, keine privaten Schlüssel).
+  Zugangsdaten nur flüchtig genutzt, Werte stehen nicht in dieser Datei.
 - ⏳ GitHub-Token-Widerruf nach Session 16 durch Nutzer noch zu bestätigen.
+
+### 2026-12-28 (18) — FTP-Server: /LaufApp angelegt, Backups hochgeladen
+- Nutzer stellte FTP-Zugang (easyname) bereit (Werte hier nicht gespeichert,
+  Repo ist öffentlich) mit Anweisung: Unterordner `/LaufApp` anlegen,
+  dort alle Backups + sensible Daten speichern; `.p8` wird gleich erneut
+  hochgeladen und soll dort jederzeit verfügbar sein.
+- ✅ Verbindung per **FTPS explizit (TLS, Datenkanal verschlüsselt)**
+  erfolgreich; Ordner `/LaufApp`, `/LaufApp/backups`, `/LaufApp/certs` angelegt.
+- ✅ Hochgeladen + Größen verifiziert: Git-Bundle (103.514 B),
+  Projekt-Tar.gz (100.448 B), Certs-Tar.gz (9.181 B, nur öffentliche
+  Certs/Profile/CSR — private Schlüssel existieren lokal nicht mehr).
+  SHA-256 der lokalen Dateien im Session-Log geprüft.
+- ⚠️ Hinweise an Nutzer: FTPS schützt Übertragung,_at-rest auf dem Server
+  bleibt Klartext für jeden mit FTP-Zugang; Passwort zu stärken empfohlen;
+  Agent speichert Zugangswerte nicht persistent (jede Session kurz neu
+  bereitstellen) — "jederzeit Zugriff" = Datei liegt dauerhaft auf dem
+  Server und wird bei Bedarf per FTPS geholt.
+- ⏳ Sobald Nutzer die `.p8` erneut hochlädt: per FTPS nach
+  `/LaufApp/certs/` ablegen + für Internal-Testing-API-Aktion nutzen.
 
 <!-- Neue Einträge immer HIER oberhalb dieser Zeile anhängen. -->
 
@@ -290,7 +316,7 @@
 | Dienst | Zweck | Status | Ablage des Secrets | Notiz |
 |---|---|---|---|---|
 | GitHub | Repo-Hosting `dejay58/laufgenau` (öffentlich) | ✅ läuft | Nutzer-Token (Fine-grained PAT), **Widerruf nach jeder Session durch Nutzer** (zuletzt angefordert, Bestätigung offen) | Nur für dieses Repo nutzen, nie andere Projekte ansehen |
-| FTP-Server | Auslagerung großer Dateien > Budget | ⏳ Zugang folgt | Passwortmanager des Nutzers (später) | Erst ab >~100 MB relevant |
+| FTP-Server (easyname) | Backups/Auslagerung > Budget | ✅ Zugang erhalten 2026-12-28, FTPS funktioniert | **Werte bewusst NICHT in dieser Datei** (Repo öffentlich!) — liegen beim Nutzer im Passwortmanager; Agent nur flüchtig pro Session | Ablage `/LaufApp/backups/` + `/LaufApp/certs/` auf dem Server; FTPS nutzen, Passwort vom Nutzer zu stärken empfohlen |
 | Apple Developer | TestFlight-Verteilung | ✅ aktiv, Team-ID `H4JX7W5JSY` | — (Team-ID kein Geheimnis) | Bundle-ID `com.laufgenau.app`, App-Record-ID `6853180868` |
 | Apple Signing | Distribution-Cert + Profil `LaufGenau` | ✅ beide gültig bis 2027-12-28 | Nur als GitHub-Secrets (`APPLE_CERTIFICATE_P12_B64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_PROVISIONING_PROFILE_B64`) | Lokale Schlüsseldateien vernichtet; bei Ablauf neu ausstellen |
 | App Store Connect API | CI-Upload (pilot) | ✅ aktiv, Key-ID `6HY4PNG3LP`, Issuer-ID im Repo-Verlauf notiert | `.p8`-PEM nur als GitHub-Secret `APP_STORE_CONNECT_API_KEY` + Originaldatei im Nutzer-Downloads | Für ASC-API-Aktionen (Internal Testing) bitte Datei erneut bereitstellen |
