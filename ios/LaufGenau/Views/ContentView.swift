@@ -1,40 +1,102 @@
+import CoreLocation
 import SwiftUI
 
-/// Eingabe + Erzeugung (M1/M2-Stand): Standort holen, 3 Rundkurse per
-/// OSRM-Fußrouting erzeugen, mit Höhen & Manövern bewerten und ranken.
-/// Die beste Route zeigt eine MapLibre-Karten-Vorschau; Antippen öffnet
-/// die Detailansicht mit Karte + Editor (RouteDetailView).
+/// Hauptbildschirm: Standort (bei jedem App-Start und vor jeder
+/// Erzeugung frisch per GPS/fusioniert ermittelt, sonst Startpunkt per
+/// Karte), Eingaben, Karten-Vorschau und Routen-Ergebnisse.
+/// Antippen eines Ergebnisses öffnet Detailansicht mit Karte + Editor.
 struct ContentView: View {
     @StateObject private var locationManager = LocationManager()
     @State private var targetKm: Double = 5.0
     @State private var maxElevationMeters: Double = 50
     @State private var surface: SurfacePreset = .unpavedPreferred
     @State private var trafficAvoidance: Double = 0.7
+    @State private var routeKind: RouteKind = .loopNoTurnaround
     @State private var isGenerating = false
+    @State private var isLocating = false
     @State private var results: [RouteCandidate] = []
-    @State private var usedFallbackStart = false
     @State private var lastRequest: RouteRequest?
+    @State private var startPoint: GeoPoint?
+    @State private var startPointSource = ""
+    @State private var showingStartPicker = false
+    @State private var generateAfterPick = false
+    @State private var hasRequestedInitialFix = false
+    @State private var generationFailed = false
+
+    private let wienFallback = GeoPoint(latitude: 48.218, longitude: 16.393)
+
+    private var displayStart: GeoPoint? {
+        startPoint ?? locationManager.lastFix?.point
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Standort") {
-                    if let fix = locationManager.lastFix {
-                        Text(String(format: "%.5f, %.5f (±%.0f m)",
-                                    fix.point.latitude, fix.point.longitude, fix.accuracyMeters))
+                    LaufMapView(
+                        polyline: [],
+                        userLocation: displayStart,
+                        centerPoint: displayStart ?? wienFallback
+                    )
+                    .frame(height: 240)
+                    .listRowInsets(EdgeInsets())
+
+                    if isLocating {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("GPS wird ermittelt … im Gebäude kann es einen Moment dauern (grober Fix möglich).")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let startPoint, startPointSource.hasPrefix("Karte") {
+                        Text(String(format: "Startpunkt per Karte gesetzt: %.5f, %.5f",
+                                    startPoint.latitude, startPoint.longitude))
+                            .font(.footnote)
+                    } else if let fix = locationManager.lastFix {
+                        let grob = fix.accuracyMeters > 65 ? " (grobe Ermittlung, z. B. Gebäude)" : ""
+                        Text(String(format: "Standort: %.5f, %.5f (±%.0f m)%@",
+                                    fix.point.latitude, fix.point.longitude, fix.accuracyMeters, grob))
                     } else {
-                        Text("Kein Standort — für den Simulator wird der Prater als Start genommen.")
+                        Text("Noch kein Standort — bitte ermitteln oder auf der Karte wählen.")
                             .foregroundStyle(.secondary)
                     }
-                    Button("Standort verwenden") {
-                        locationManager.requestWhenInUseAuthorization()
-                        locationManager.startUpdating()
+
+                    if locationManager.authorization == .denied
+                        || locationManager.authorization == .restricted {
+                        Text("Standort ist nicht freigegeben. Bitte in den iPhone-Einstellungen erlauben — oder den Startpunkt auf der Karte wählen.")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+
+                    HStack(spacing: 12) {
+                        Button(isLocating ? "Ermittle …" : "Standort erneut ermitteln") {
+                            Task { @MainActor in await acquireLocationAtStart() }
+                        }
+                        .disabled(isLocating)
+                        Button("Startpunkt auf Karte wählen") {
+                            showingStartPicker = true
+                        }
+                        .disabled(isGenerating)
+                    }
+                    if startPointSource.hasPrefix("Karte") {
+                        Button("Manuellen Start verwerfen", role: .destructive) {
+                            startPoint = nil
+                            startPointSource = ""
+                        }
                     }
                 }
                 Section("Dein Lauf") {
                     Stepper(value: $targetKm, in: 1...30, step: 0.5) {
                         Text("Distanz: \(targetKm, specifier: "%.1f") km")
                     }
+                    Picker("Streckenart", selection: $routeKind) {
+                        ForEach(RouteKind.allCases, id: \.self) { kind in
+                            Text(kind.titleDE).tag(kind)
+                        }
+                    }
+                    Text(routeKind.detailDE)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Stepper(value: $maxElevationMeters, in: 0...300, step: 10) {
                         Text("Max. Höhenunterschied: \(Int(maxElevationMeters)) m")
                     }
@@ -64,11 +126,18 @@ struct ContentView: View {
                     }
                 }
                 Section("Route erzeugen") {
-                    Button(isGenerating ? "Erzeuge …" : "3 Rundkurse erzeugen") { generate() }
-                        .disabled(isGenerating)
-                    if usedFallbackStart && !results.isEmpty {
-                        Text("Start war der Prater-Fallback (Simul/kein GPS).")
-                            .font(.footnote).foregroundStyle(.secondary)
+                    Button {
+                        generate()
+                    } label: {
+                        Text(isGenerating
+                             ? "Erzeuge …"
+                             : (routeKind == .loopNoTurnaround ? "3 Rundkurse erzeugen" : "3 Strecken erzeugen"))
+                    }
+                    .disabled(isGenerating || isLocating)
+                    if generationFailed && !isGenerating {
+                        Text("Keine passende Strecke gefunden — bitte Distanz, Streckenart oder Höhenbudget anpassen.")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
                     }
                     ForEach(Array(results.enumerated()), id: \.offset) { index, candidate in
                         NavigationLink {
@@ -82,8 +151,10 @@ struct ContentView: View {
                                 Text(String(format: "%d.  %.2f km  (Ziel %.1f km)",
                                             index + 1, candidate.distanceMeters / 1000, targetKm))
                                     .font(.headline)
-                                Text(String(format: "Anstieg ~%.0f m · Spannweite ~%.0f m · %d Abbiegestellen",
-                                            candidate.elevationGainMeters, candidate.elevationRangeMeters, candidate.maneuvers.count))
+                                Text(String(format: "Anstieg ~%.0f m · Spannweite ~%.0f m · %d Abbiegestellen · %@",
+                                            candidate.elevationGainMeters, candidate.elevationRangeMeters,
+                                            candidate.maneuvers.count,
+                                            candidate.hasTurnaround ? "mit Wendepunkt" : "ohne Wenden"))
                                     .font(.footnote).foregroundStyle(.secondary)
                                 if let shares = candidate.surfaceShares {
                                     let top = shares.sorted { $0.value > $1.value }.first
@@ -100,31 +171,128 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("LaufGenau")
+            .onAppear { acquireAtStartIfNeeded() }
+            .sheet(isPresented: $showingStartPicker) {
+                StartPickerView(initialCenter: displayStart ?? wienFallback) { picked in
+                    startPoint = picked
+                    startPointSource = "Karte"
+                    if generateAfterPick {
+                        generateAfterPick = false
+                        Task { @MainActor in await performGeneration(start: picked) }
+                    }
+                }
+            }
         }
     }
 
+    // MARK: - Standort-Ermittlung
+
+    private func acquireAtStartIfNeeded() {
+        guard !hasRequestedInitialFix else { return }
+        hasRequestedInitialFix = true
+        locationManager.refresh()
+        Task { @MainActor in await acquireLocationAtStart() }
+    }
+
+    @MainActor
+    private func acquireLocationAtStart() async {
+        if let fix = await waitForUsableFix(timeout: 15) {
+            startPoint = fix.point
+            startPointSource = String(format: "GPS (±%.0f m)", fix.accuracyMeters)
+        }
+    }
+
+    /// Wartet auf einen brauchbaren Fix: zuerst auf GPS-Genauigkeit
+    /// (≤65 m, Rückkehr sofort), nach 10 s auch ein grober Fix (≤200 m,
+    /// z. B. im Gebäude), spätestens nach `timeout` Sekunden. Bei
+    /// verweigerter Berechtigung schnell abbrechen (→ Karten-Picker).
+    @MainActor
+    private func waitForUsableFix(
+        goodAccuracyMeters: Double = 65,
+        acceptableAccuracyMeters: Double = 200,
+        timeout: TimeInterval = 20
+    ) async -> LocationFix? {
+        locationManager.refresh()
+        isLocating = true
+        defer { isLocating = false }
+
+        let start = Date()
+        var best: LocationFix?
+        while Date().timeIntervalSince(start) < timeout {
+            if let fix = locationManager.lastFix,
+               fix.accuracyMeters >= 0,
+               fix.timestamp >= start.addingTimeInterval(-5) {
+                if best == nil || fix.accuracyMeters < best!.accuracyMeters {
+                    best = fix
+                }
+                if fix.accuracyMeters <= goodAccuracyMeters {
+                    return fix
+                }
+            }
+            let elapsed = Date().timeIntervalSince(start)
+            if elapsed >= 10, let candidate = best,
+               candidate.accuracyMeters <= acceptableAccuracyMeters {
+                return candidate
+            }
+            if elapsed >= 1.5,
+               locationManager.authorization == .denied
+               || locationManager.authorization == .restricted {
+                if let candidate = best, candidate.accuracyMeters <= acceptableAccuracyMeters {
+                    return candidate
+                }
+                return nil
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        if let candidate = best, candidate.accuracyMeters <= acceptableAccuracyMeters {
+            return candidate
+        }
+        return nil
+    }
+
+    // MARK: - Erzeugung
+
+    /// Vor jeder Erzeugung zuerst den Standort frisch ermitteln.
+    /// Schlägt das fehl, wird der manuelle Karten-Start genutzt —
+    /// oder der Nutzer wird aufgefordert, den Startpunkt auf der
+    /// Karte zu wählen (danach wird automatisch erzeugt).
     private func generate() {
         Task { @MainActor in
-            isGenerating = true
-            defer { isGenerating = false }
-            let provider = OSRMRoutingProvider()
-            let fallback = GeoPoint(latitude: 48.218, longitude: 16.393) // Prater (Test)
-            usedFallbackStart = locationManager.lastFix == nil
-            let start = locationManager.lastFix?.point ?? fallback
-            let request = RouteRequest(
-                start: start,
-                targetDistanceMeters: targetKm * 1000,
-                maxElevationGainMeters: maxElevationMeters,
-                maxElevationRangeMeters: maxElevationMeters,
-                surface: surface,
-                trafficAvoidance: trafficAvoidance
-            )
-            let generator = RouteGenerator(provider: provider)
-            let loops = await generator.generateCandidates(for: request)
-            let scorer = RouteScorer(provider: provider)
-            var candidates: [RouteCandidate] = []
-            for loop in loops { candidates.append(await scorer.score(polyline: loop, for: request)) }
-            results = scorer.ranked(candidates, for: request)
+            if let fix = await waitForUsableFix() {
+                startPoint = fix.point
+                startPointSource = String(format: "GPS (±%.0f m)", fix.accuracyMeters)
+                await performGeneration(start: fix.point)
+            } else if let manual = startPoint, startPointSource.hasPrefix("Karte") {
+                await performGeneration(start: manual)
+            } else {
+                generateAfterPick = true
+                showingStartPicker = true
+            }
         }
+    }
+
+    @MainActor
+    private func performGeneration(start: GeoPoint) async {
+        isGenerating = true
+        defer { isGenerating = false }
+        generationFailed = false
+        let provider = OSRMRoutingProvider()
+        let request = RouteRequest(
+            start: start,
+            targetDistanceMeters: targetKm * 1000,
+            maxElevationGainMeters: maxElevationMeters,
+            maxElevationRangeMeters: maxElevationMeters,
+            surface: surface,
+            trafficAvoidance: trafficAvoidance,
+            routeKind: routeKind
+        )
+        lastRequest = request
+        let generator = RouteGenerator(provider: provider)
+        let loops = await generator.generateCandidates(for: request)
+        let scorer = RouteScorer(provider: provider)
+        var candidates: [RouteCandidate] = []
+        for loop in loops { candidates.append(await scorer.score(polyline: loop, for: request)) }
+        results = scorer.ranked(candidates, for: request)
+        generationFailed = results.isEmpty
     }
 }

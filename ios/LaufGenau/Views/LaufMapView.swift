@@ -17,6 +17,10 @@ struct LaufMapView: UIViewRepresentable {
     var polyline: [GeoPoint]
     var waypoints: [GeoPoint] = []
     var userLocation: GeoPoint?
+    /// Reiner Standort-Modus (Hauptbildschirm/Start-Picker): ohne Route
+    /// auf diesen Punkt zentrieren. Bei leerer Polyline wird stattdessen
+    /// userLocation verwendet.
+    var centerPoint: GeoPoint?
     var gestureMode: GestureMode = .none
     var onTap: ((GeoPoint) -> Void)?
     var onLongPress: ((GeoPoint, UIGestureRecognizer.State) -> Void)?
@@ -200,6 +204,21 @@ struct LaufMapView: UIViewRepresentable {
         /// Kamera nur neu ausrichten, wenn sich die Route selbst ändert
         /// (nicht beim Ziehen von Wegpunkten oder bei jedem GPS-Fix).
         private func fitIfNeeded(_ mapView: MLNMapView) {
+            // Standort-Modus ohne Route: auf den Punkt zentrieren
+            // (Schlüssel grob gerundet, damit GPS-Jitter nicht ständig fittet).
+            if parent.polyline.count < 2 {
+                guard let center = parent.centerPoint ?? parent.userLocation else { return }
+                let key = "center-\(Int((center.latitude * 1000).rounded()))"
+                    + "-\(Int((center.longitude * 1000).rounded()))"
+                guard key != fittedKey else { return }
+                fittedKey = key
+                mapView.setCenter(
+                    CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude),
+                    zoomLevel: 15,
+                    animated: true
+                )
+                return
+            }
             guard parent.polyline.count > 1,
                   let first = parent.polyline.first,
                   let last = parent.polyline.last else { return }

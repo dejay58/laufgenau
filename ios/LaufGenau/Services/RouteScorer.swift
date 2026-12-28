@@ -20,14 +20,19 @@ struct RouteScorer {
             elevationRangeMeters: stats.range,
             surfaceShares: trace?.surface,
             busyRoadShare: trace?.busy,
-            maneuvers: ManeuverExtractor.extract(from: polyline)
+            maneuvers: ManeuverExtractor.extract(from: polyline),
+            routeKind: request.routeKind
         )
     }
 
-    /// Sortiert Kandidaten: (1) Höhenbudget eingehalten, (2) Distanzfehler,
-    /// (3) weniger Anstieg.
+    /// Sortiert Kandidaten: (0) bei "Echte Runde" ohne Wendepunkt,
+    /// (1) Höhenbudget eingehalten, (2) Distanzfehler, (3) weniger Anstieg.
     func ranked(_ candidates: [RouteCandidate], for request: RouteRequest) -> [RouteCandidate] {
         candidates.sorted { a, b in
+            if request.routeKind == .loopNoTurnaround {
+                let aLoop = !a.hasTurnaround, bLoop = !b.hasTurnaround
+                if aLoop != bLoop { return aLoop }
+            }
             let aOK = a.elevationGainMeters <= request.maxElevationGainMeters
                 && a.elevationRangeMeters <= request.maxElevationRangeMeters
             let bOK = b.elevationGainMeters <= request.maxElevationGainMeters

@@ -107,6 +107,55 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertEqual(result.busy, 0.5, accuracy: 0.001)
     }
 
+    func testLoopRankingPrefersNoTurnaround() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let points = [origin, offset(origin, eastMeters: 100, northMeters: 0)]
+        let loop = RouteCandidate(
+            polyline: points, distanceMeters: 5000, elevationGainMeters: 10,
+            elevationRangeMeters: 10, surfaceShares: nil, busyRoadShare: nil,
+            maneuvers: [Maneuver(pointIndex: 1, distanceAlongMeters: 1000, kind: .right, instructionDE: "Rechts abbiegen")]
+        )
+        let turnaround = RouteCandidate(
+            polyline: points, distanceMeters: 5000, elevationGainMeters: 10,
+            elevationRangeMeters: 10, surfaceShares: nil, busyRoadShare: nil,
+            maneuvers: [Maneuver(pointIndex: 1, distanceAlongMeters: 1000, kind: .uTurn, instructionDE: "Kehren und zurücklaufen")]
+        )
+        let request = RouteRequest(
+            start: origin, targetDistanceMeters: 5000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0, routeKind: .loopNoTurnaround
+        )
+        let ranked = RouteScorer(provider: FakeProvider()).ranked([turnaround, loop], for: request)
+        XCTAssertFalse(ranked[0].hasTurnaround)
+        XCTAssertTrue(ranked[1].hasTurnaround)
+    }
+
+    func testOutAndBackWithFakeProvider() async {
+        let start = GeoPoint(latitude: 0, longitude: 0)
+        let request = RouteRequest(
+            start: start, targetDistanceMeters: 2000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0, routeKind: .simpleOutAndBack
+        )
+        let route = await RouteGenerator(provider: FakeProvider())
+            .generateOutAndBack(for: request, headingDegrees: 30)
+        XCTAssertNotNil(route)
+        if let route {
+            XCTAssertEqual(route.first, start)
+            XCTAssertEqual(route.last, start)
+            XCTAssertEqual(polylineLengthMeters(route), 2000, accuracy: 60)
+        }
+    }
+
+    func testRemainingTextGerman() {
+        XCTAssertEqual(VoiceNavigator.remainingText(remainingMeters: 4500),
+                       "Noch 4,5 Kilometer bis zum Ziel")
+        XCTAssertEqual(VoiceNavigator.remainingText(remainingMeters: 4000),
+                       "Noch 4 Kilometer bis zum Ziel")
+        XCTAssertEqual(VoiceNavigator.remainingText(remainingMeters: 500),
+                       "Noch 500 Meter bis zum Ziel")
+    }
+
     func testGarminEncoderFlattens() {
         let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
         let polyline = (0..<10).map { offset(origin, eastMeters: Double($0) * 50, northMeters: 0) }

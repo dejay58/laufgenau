@@ -2,9 +2,10 @@ import Combine
 import SwiftUI
 
 /// Lauf-Modus (M5): Standort-Fixes → RunEngine → Stimme + Anzeige.
-/// Ansagen: Abbiegehinweis bei 50 m und kurz vor der Abbiegung,
-/// Off-Route-Warnung, Zielankunft. Garmin-Übertragung folgt in M4
-/// (Payload unten wird schon im echten Format erzeugt und angezeigt).
+/// Ansagen (Nutzer-Vorgabe): genau 10 m vor jeder Abbiegung „In 10
+/// Metern … abbiegen“, alle 500 m die Restdistanz, Off-Route-Warnung,
+/// Zielankunft. Garmin-Übertragung folgt in M4 (Payload unten wird
+/// schon im echten Format erzeugt und angezeigt).
 final class RunSessionViewModel: ObservableObject {
     @Published private(set) var statusLine = "Bereit"
     @Published private(set) var remainingText = "–"
@@ -17,8 +18,9 @@ final class RunSessionViewModel: ObservableObject {
     private let voice = VoiceNavigator()
     private var engine: RunEngine?
     private var cancellable: AnyCancellable?
-    private var announced50: Set<Int> = []
+    private var announcedTurn10: Set<Int> = []
     private var announcedNow: Set<Int> = []
+    private var nextRemainingMilestone: Double = .infinity
     private var finishedSpoken = false
 
     init(candidate: RouteCandidate, locationManager: LocationManager) {
@@ -28,7 +30,10 @@ final class RunSessionViewModel: ObservableObject {
 
     func start() {
         engine = RunEngine(route: candidate.polyline, maneuvers: candidate.maneuvers)
-        announced50 = []; announcedNow = []; finishedSpoken = false
+        announcedTurn10 = []; announcedNow = []; finishedSpoken = false
+        var milestone = (candidate.distanceMeters / 500).rounded(.down) * 500
+        if milestone >= candidate.distanceMeters { milestone -= 500 }
+        nextRemainingMilestone = milestone
         isRunning = true
         statusLine = "Lauf läuft …"
         voice.speak("Lauf gestartet. Noch \(Int(candidate.distanceMeters)) Meter.")
@@ -59,15 +64,22 @@ final class RunSessionViewModel: ObservableObject {
 
         if let maneuver = progress.nextManeuver, let dist = progress.distanceToNextManeuver {
             nextInstruction = "\(maneuver.instructionDE) in \(Int(dist)) m"
-            if dist <= 50, dist > 10, !announced50.contains(maneuver.pointIndex) {
-                announced50.insert(maneuver.pointIndex)
-                voice.announceTurn(kind: maneuver.kind, inMeters: dist)
-            } else if dist <= 10, !announcedNow.contains(maneuver.pointIndex) {
+            if dist <= 10, dist > 2, !announcedTurn10.contains(maneuver.pointIndex) {
+                // Genau der gewünschte Satz: „In 10 Metern rechts/links abbiegen“
+                announcedTurn10.insert(maneuver.pointIndex)
+                voice.announceTurn(kind: maneuver.kind, inMeters: 10)
+            } else if dist <= 2, !announcedNow.contains(maneuver.pointIndex) {
                 announcedNow.insert(maneuver.pointIndex)
-                voice.announceTurn(kind: maneuver.kind, inMeters: dist)
+                voice.announceTurn(kind: maneuver.kind, inMeters: 0)
             }
         } else {
             nextInstruction = "Geradeaus weiter"
+        }
+
+        // Alle 500 m Restdistanz ansagen (nächster Meilenstein unterschritten)
+        if nextRemainingMilestone > 0, progress.remainingMeters <= nextRemainingMilestone {
+            voice.announceRemaining(remainingMeters: nextRemainingMilestone)
+            nextRemainingMilestone -= 500
         }
 
         if progress.remainingMeters <= 10, !finishedSpoken {

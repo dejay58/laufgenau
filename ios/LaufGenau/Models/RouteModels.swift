@@ -23,6 +23,29 @@ enum SurfacePreset: String, CaseIterable, Codable {
     }
 }
 
+/// Streckenart (Nutzerwahl): echte Runde ohne Wendepunkt — oder einfach
+/// die Zielstrecke, notfalls mit Wende (hin und zurück).
+enum RouteKind: String, CaseIterable {
+    case loopNoTurnaround     // echte Runde: kein Kehren/Wenden unterwegs
+    case simpleOutAndBack     // einfach Ziel-km, Wende erlaubt
+
+    var titleDE: String {
+        switch self {
+        case .loopNoTurnaround: return "Echte Runde (ohne Wenden)"
+        case .simpleOutAndBack: return "Einfach (Wende erlaubt)"
+        }
+    }
+
+    var detailDE: String {
+        switch self {
+        case .loopNoTurnaround:
+            return "Die Strecke führt im Kreis zurück zum Start — ohne Kehrtwendungen. Kandidaten mit Wendepunkt werden aussortiert."
+        case .simpleOutAndBack:
+            return "Es zählt nur die Gesamt-Distanz: hin und zurück (mit Wende am Umkehrpunkt), zusammen exakt deine Ziel-Kilometer."
+        }
+    }
+}
+
 /// Was der Nutzer möchte: Distanz + Höhengrenze + Präferenzen.
 struct RouteRequest {
     var start: GeoPoint
@@ -32,6 +55,7 @@ struct RouteRequest {
     var surface: SurfacePreset
     var trafficAvoidance: Double              // 0 = egal, 1 = viel befahrene Straßen stark meiden (weich)
     var toleranceFraction: Double = 0.005     // ±0,5 % um die Zieldistanz
+    var routeKind: RouteKind = .loopNoTurnaround
 
     var toleranceMeters: Double { targetDistanceMeters * toleranceFraction }
 }
@@ -58,4 +82,11 @@ struct RouteCandidate {
     var surfaceShares: [String: Double]?        // asphalt/compacted/dirt/unbekannt (0…1)
     var busyRoadShare: Double?                  // Anteil auf stark befahrenen Straßen (0…1)
     var maneuvers: [Maneuver]
+    var routeKind: RouteKind = .loopNoTurnaround
+
+    /// Enthält die Strecke eine Kehrtwendung (≥150°)? Für die
+    /// Auswahl "Echte Runde (ohne Wenden)" ist das das Ausschlusskriterium.
+    var hasTurnaround: Bool {
+        maneuvers.contains { $0.kind == .uTurn }
+    }
 }
