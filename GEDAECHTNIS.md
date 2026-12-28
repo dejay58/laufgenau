@@ -211,6 +211,37 @@
   nach diesem Push gelöscht; **Nutzer wurde aufgefordert, den Token
   sofort zu widerrufen** (er stand im Chat).
 
+### 2026-12-28 (9) — Apple Developer aktiv, Bundle-ID registriert, CSR erzeugt
+- ✅ Nutzer meldet: **Team-ID `H4JX7W5JSY`**, Bundle-ID
+  `com.laufgenau.app` (explicit) registriert. Team-ID ist kein Geheimnis
+  → in `ios/project.yml` als `DEVELOPMENT_TEAM` eingetragen.
+- ✅ **CSR + Schlüsselpaar erzeugt** (OpenSSL, RSA 2048): CSR liegt in
+  `laufgenau/certs/apple-distribution.csr` (öffentlich, zum Hochladen bei
+  Apple), privater Schlüssel `apple-distribution.key` (0600) im selben
+  Ordner — `certs/` ist per `.gitignore` ausgeschlossen, wird nie committet.
+  Nächster Schritt: Nutzer lädt CSR im Apple-Portal hoch (Apple
+  Distribution), lädt `.cer` herunter und übergibt sie; daraus wird lokal
+  die `.p12` fürs GitHub-Secret gebaut, Schlüssel danach vernichtet.
+- ⏳ Parallel möglich: App-Record in App Store Connect (New App, SKU z. B.
+  `laufgenau001`) und später API-Key (`.p8` nur einmal herunterladbar).
+
+### 2026-12-28 (10) — Zertifikats-Check: Development ≠ Distribution
+- Nutzer lud hoch (`.jpg`-Endung entfernt, echte Dateiinhalte):
+  CSR (hash-identisch mit unserer ✅), `development.cer`, Profil `LaufApp`.
+- 🔍 Prüfungsergebnisse:
+  - `development.cer`: **Apple Development**-Zertifikat (OID ...6.1.2),
+    Pubkey passt zu unserem privaten Schlüssel — aber für TestFlight
+    ungeeignet (nur Geräte-Dev-Signierung).
+  - Profil `LaufApp`: echtes App-Store-Profil (`beta-reports-active`,
+    `get-task-allow=false`, App-ID `H4JX7W5JSY.com.laufgenau.app` ✅),
+    verweist aber auf ein älteres **Apple-Distribution**-Zertifikat
+    (30.11.2026), dessen privater Schlüssel hier **nicht** vorliegt
+    (Pubkey ≠ unser Schlüssel).
+- ➡️ **Fix (Nutzer):** Mit derselben CSR ein **Apple Distribution**-
+  Zertifikat erzeugen, damit neues Profil (mit diesem Cert) erstellen,
+  beides hochladen. Agent baut daraus `.p12` (unser Schlüssel passt
+  per CSR) → GitHub-Secrets. Kein neuer Schlüssel nötig.
+
 <!-- Neue Einträge immer HIER oberhalb dieser Zeile anhängen. -->
 
 ## 4. Zugangsdaten & Konten (nur Verweise!)
@@ -265,3 +296,17 @@
 
 Noch offen (keine Blocker fürs Gerüst): GitHub-Zugangsdaten des Nutzers,
 Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
+
+### 2026-12-28 (11) — Distribution-Cert + Profil verifiziert, .p12 gebaut
+- ✅ `distribution.cer` (Apple Distribution, OID 6.1.4, gültig bis
+  2027-12-28) Pubkey == unser Schlüssel; Profil `LaufGenau`
+  (UUID 5349f9d1-fb48-472d-ac25-2d8d847e773b) enthält exakt dieses Cert,
+  Entitlements App-Store/TestFlight korrekt.
+- ✅ `.p12` gebaut + verifiziert (Cert + Schlüssel-Match), Base64-Dateien
+  und Cert-Passwort nur in `certs/` (gitignored, 0600).
+- ✅ Workflow: TestFlight-Upload-Schritt implementiert (Keychain, Archive,
+  ExportOptions mit Profil LaufGenau, fastlane pilot). Eigener Bug
+  gefunden+gefixt: Python-Heredoc nutzte ungesetzte Env-Var.
+- ⏳ Offen: App-Record in App Store Connect + API-Key (.p8/IDs) durch
+  Nutzer; dann GitHub-Secrets setzen (6 Stück), Repo öffentlich, Push,
+  manueller Upload-Lauf.

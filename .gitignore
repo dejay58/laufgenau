@@ -6,3 +6,4 @@
 .DS_Store Thumbs.db
 # Große Daten -> FTP-Auslagerung (GEDAECHTNIS §6), nicht ins Git
 *.mbtiles *.osm.pbf dem/ tiles/
+certs/

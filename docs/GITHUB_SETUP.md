@@ -67,3 +67,19 @@ Push → GitHub Actions (macOS-Runner) → xcodegen (project.yml)
   `.github/actions/build-app/action.yml`.
 - Apple-Developer-Anmeldung (für TestFlight): https://developer.apple.com/programs/enroll/
   Danach API-Keys unter https://appstoreconnect.apple.com/access/api
+
+## Update 2026-12-28 (2): Signing steht, TestFlight-Schritt implementiert
+- Verifiziert: Apple-Distribution-Cert (OID 6.1.4) paart mit unserem
+  Schlüssel; Profil `LaufGenau` (UUID 5349f9d1-...) enthält genau dieses
+  Cert, App-ID + Team stimmen. `.p12` + Base64-Werte lokal in `certs/`
+  (gitignored) erzeugt.
+- Workflow-Schritt "Archiv bauen + zu TestFlight hochladen" ist jetzt
+  implementiert (Keychain-Import, manueller Archive/Export mit
+  Profil `LaufGenau`, Upload via fastlane pilot + API-Key-JSON).
+  Aktivierung nur per manuellem Start mit upload_testflight=true.
+- Noch fehlende Secrets (vom Nutzer zu erzeugen):
+  `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
+  `APP_STORE_CONNECT_API_KEY` (.p8-PEM) — plus App-Record in App Store
+  Connect (New App, Bundle-ID com.laufgenau.app, SKU laufgenau001).
+- Vorhanden/lokal bereit: APPLE_CERTIFICATE_P12_B64,
+  APPLE_CERTIFICATE_PASSWORD, APPLE_PROVISIONING_PROFILE_B64.

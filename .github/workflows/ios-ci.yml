@@ -38,22 +38,69 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.upload_testflight) }}
         run: echo "Kein Upload angefordert - nur Compile-Check. Fuer TestFlight den Workflow manuell mit upload=true starten (nach GITHUB_SETUP.md)."
 
-      # --- TestFlight: wird erst mit Apple Developer + Secrets aktiv. ---
-      - name: Archiv für TestFlight bauen
+      # --- TestFlight-Upload (manuell, nur mit allen Apple-Secrets). ---
+      # Secrets: APPLE_CERTIFICATE_P12_B64, APPLE_CERTIFICATE_PASSWORD,
+      # APPLE_PROVISIONING_PROFILE_B64, APP_STORE_CONNECT_API_KEY_ID,
+      # APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY (.p8-PEM).
+      - name: Archiv bauen + zu TestFlight hochladen
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight }}
         env:
-          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_P12_B64: ${{ secrets.APPLE_CERTIFICATE_P12_B64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          APPLE_PROVISIONING_PROFILE_B64: ${{ secrets.APPLE_PROVISIONING_PROFILE_B64 }}
+          ASC_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_API_KEY_PEM: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
         run: |
-          if [ -z "$APPLE_CERTIFICATE_P12" ]; then
-            echo "::error::Secrets fehlen (s. docs/GITHUB_SETUP.md). Erst Apple Developer + Secrets einrichten."
-            exit 1
-          fi
-          # TODO(M1): Keychain-Cert-Import + Archive + ExportOptions.plist
-          # und Upload via altool/fastlane ergänzen, sobald die ersten
-          # Secrets vorliegen. Bewusst hier noch kein halbfertiges Signing.
-          echo "TODO(M1): Signing + TestFlight-Upload implementieren."
+          set -euo pipefail
+          for v in APPLE_CERTIFICATE_P12_B64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISIONING_PROFILE_B64 ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_PEM; do
+            if [ -z "${!v:-}" ]; then echo "::error::Secret $v fehlt (s. docs/GITHUB_SETUP.md)."; exit 1; fi
+          done
+          TMP="$RUNNER_TEMP/signing"; mkdir -p "$TMP"
+          printf '%s' "$APPLE_CERTIFICATE_P12_B64" | base64 -d > "$TMP/cert.p12"
+          printf '%s' "$APPLE_PROVISIONING_PROFILE_B64" | base64 -d > "$TMP/LaufGenau.mobileprovision"
+          KC="$RUNNER_TEMP/build.keychain"
+          security create-keychain -p actions-ci "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p actions-ci "$KC"
+          security import "$TMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions-ci "$KC" || true
+          security list-keychains -s "$KC" $(security default-keychain -d user)
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          openssl smime -verify -inform DER -in "$TMP/LaufGenau.mobileprovision" -noverify -out "$TMP/profile.plist" 2>/dev/null
+          PROFILE_UUID=$(python3 -c "import plistlib; print(plistlib.load(open('$TMP/profile.plist','rb'))['UUID'])")
+          cp "$TMP/LaufGenau.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          cat > "$TMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>H4JX7W5JSY</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>stripSwiftSymbols</key><true/>
+            <key>provisioningProfiles</key>
+            <dict><key>com.laufgenau.app</key><string>LaufGenau</string></dict>
+          </dict></plist>
+          EOF
+          xcodebuild archive \
+            -project ios/LaufGenau.xcodeproj -scheme LaufGenau -configuration Release \
+            -archivePath "$RUNNER_TEMP/LaufGenau.xcarchive" \
+            DEVELOPMENT_TEAM=H4JX7W5JSY CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER=LaufGenau
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/LaufGenau.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$TMP/ExportOptions.plist"
+          printf '%s' "$ASC_API_KEY_PEM" > "$TMP/AuthKey.p8"
+          export TMPDIR_PATH="$TMP"
+          python3 - <<PYEOF
+          import json, os
+          data = {"key_id": os.environ["ASC_API_KEY_ID"], "issuer_id": os.environ["ASC_API_ISSUER_ID"], "key": open(os.environ["TMPDIR_PATH"] + "/AuthKey.p8").read()}
+          json.dump(data, open(os.environ["TMPDIR_PATH"] + "/api_key.json", "w"))
+          PYEOF
+          command -v fastlane >/dev/null 2>&1 || gem install fastlane -N
+          fastlane pilot upload --ipa "$RUNNER_TEMP/export/LaufGenau.ipa" --api_key_path "$TMP/api_key.json" --skip_waiting_for_build_processing
 
   build-fallback:
     name: Bauen (Fallback macos-15)
