@@ -54,3 +54,16 @@ Push → GitHub Actions (macOS-Runner) → xcodegen (project.yml)
 - Secrets: nur als GitHub-Secrets / Passwortmanager, **nie** im Repo.
 - Repo-/Ordnerbudget 125 MB bleibt (GEDAECHTNIS §6); `.gitignore`
   schließt Builds, `.env` und große Daten (→ FTP-Auslagerung später).
+
+## Update 2026-12-28: Repo öffentlich + Runner-Fallback
+- Repo-Sichtbarkeit: öffentlich gewünscht (Einstellungen → Danger Zone →
+  "Make public"; Direktlink: github.com/dejay58/laufgenau/settings).
+  Vor dem Öffentlichstellen: Secret-Scan sauber (keine Keys im Code —
+  Secrets gehören nur in GitHub-Secrets). Öffentliche Repos bekommen
+  Standard-Runner-Minuten kostenlos.
+- Runner: `macos-14` ist retired (Jobs sofort cancelled). Neu: Primär
+  `macos-latest`, bei Abbruch/Fehler automatisch Fallback `macos-15`
+  (anderer Pool). Gemeinsame Schritte in
+  `.github/actions/build-app/action.yml`.
+- Apple-Developer-Anmeldung (für TestFlight): https://developer.apple.com/programs/enroll/
+  Danach API-Keys unter https://appstoreconnect.apple.com/access/api

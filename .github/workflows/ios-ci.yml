@@ -4,7 +4,13 @@ name: iOS CI → TestFlight
 # App auf einem macOS-Runner. Das Xcode-Projekt wird per XcodeGen aus
 # ios/project.yml generiert — das .xcodeproj liegt NICHT im Repo.
 #
-# Ablauf: Push auf main → Compile-Check (ohne Signierung).
+# Runner-Fallback (Nutzerhinweis 2026-12-28): Erst macos-latest; wird der
+# Job abgebrochen (Runner-Label weg/busy) oder schlägt er fehl, läuft
+# automatisch ein zweiter Versuch auf macos-15 (anderer Runner-Pool).
+# macos-14 ist 2026 retired (Jobs wurden sofort cancelled) — nicht mehr nutzen.
+# Öffentliches Repo: Standard-Runner-Minuten sind für Public Repos kostenlos.
+#
+# Ablauf: Push auf main → Compile-Check + Tests (ohne Signierung).
 #         Manuell (workflow_dispatch) mit upload=true + Secrets → TestFlight.
 # Benötigte Secrets (später, wenn Apple Developer aktiv ist) — siehe
 # docs/GITHUB_SETUP.md. Fehlen sie, überspringt der TestFlight-Schritt sauber.
@@ -21,41 +27,12 @@ on:
 
 jobs:
   build:
-    name: Bauen (Compile-Check)
+    name: Bauen (macos-latest)
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Xcode-Version wählen
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-
-      - name: XcodeGen installieren
-        run: brew install xcodegen
-
-      - name: Projekt generieren
-        working-directory: ios
-        run: xcodegen generate
-
-      - name: App kompilieren (ohne Signierung)
-        run: |
-          xcodebuild build \
-            -project ios/LaufGenau.xcodeproj \
-            -scheme LaufGenau \
-            -configuration Debug \
-            -destination 'generic/platform=iOS' \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Unit-Tests laufen lassen
-        run: |
-          SIM_ID=$(xcrun simctl list devices available | grep -E 'iPhone [0-9]' | head -n 1 | sed -E 's/.*\(([0-9A-Fa-f-]+)\).*/\1/')
-          echo "Simulator-ID: $SIM_ID"
-          xcodebuild test \
-            -project ios/LaufGenau.xcodeproj \
-            -scheme LaufGenau \
-            -destination "id=$SIM_ID" \
-            CODE_SIGNING_ALLOWED=NO
+      - uses: ./.github/actions/build-app
 
       - name: TestFlight-Upload überspringen (Secrets/Event prüfen)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.upload_testflight) }}
@@ -77,3 +54,13 @@ jobs:
           # und Upload via altool/fastlane ergänzen, sobald die ersten
           # Secrets vorliegen. Bewusst hier noch kein halbfertiges Signing.
           echo "TODO(M1): Signing + TestFlight-Upload implementieren."
+
+  build-fallback:
+    name: Bauen (Fallback macos-15)
+    needs: build
+    if: ${{ needs.build.result == 'cancelled' || needs.build.result == 'failure' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-app
