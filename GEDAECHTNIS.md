@@ -11,7 +11,7 @@
 > umschreiben (nur ergänzen/durchstreichen mit Datum).
 
 - **Angelegt:** 2026-12-28 (Europe/Vienna)
-- **Letzte Aktualisierung:** 2026-12-28
+- **Letzte Aktualisierung:** 2026-12-28 (bis Eintrag 17, inkl. §8-Snapshot)
 - **Ordnerbudget:** `laufgenau/` darf **max. 125 MB** groß werden (siehe §6).
 
 ---
@@ -242,16 +242,59 @@
   beides hochladen. Agent baut daraus `.p12` (unser Schlüssel passt
   per CSR) → GitHub-Secrets. Kein neuer Schlüssel nötig.
 
+### 2026-12-28 (17) — Gedächtnis-Refresh auf Nutzeranweisung
+- Nutzer erinnert: Gedächtnis regelmäßig + vollständig pflegen.
+- ✅ §4 (Zugangsdaten-Verweise), §8 (Status-Snapshot), §9
+  (Aktualisierungs-Disziplin) auf aktuellen Stand gebracht:
+  Repo öffentlich, Apple/Signing/API aktiv, TestFlight-Build VALID,
+  lokale Secrets vernichtet, GitHub-Secrets als Quelle der Wahrheit.
+- ⏳ Wartet auf Nutzer: `.p8`-Datei erneut hochladen + ASC-E-Mail →
+  Agent richtet Internal-Testing-Gruppe per ASC-API ein (Gruppe +
+  Tester + Build-Zuweisung), danach `.p8` lokal wieder vernichten.
+- ⏳ GitHub-Token-Widerruf nach Session 16 durch Nutzer noch zu bestätigen.
+
 <!-- Neue Einträge immer HIER oberhalb dieser Zeile anhängen. -->
+
+## 8. Aktueller Stand (Snapshot — bei jedem Meilenstein aktualisieren!)
+
+- **GitHub:** Öffentliches Repo `dejay58/laufgenau`; CI = parallele
+  Runner-Matrix (macos-latest, macos-15, macos-26-intel) + separater
+  Upload-Job (Intel). ARM-Pools oft ausgelastet (15-Min-Queue-Cancels),
+  Intel-Bein zuverlässig.
+- **TestFlight:** Build 1 erfolgreich hochgeladen, Apple-Status **VALID**
+  (nur interne Gruppe, nicht öffentlich — Nutzeranweisung). Lokal/App:
+  iPhone-only, generiertes App-Icon, Formular + OSRM-Runden-Erzeugung +
+  Scoring + Run-Mode (Stimme) vorhanden; **Kartenansicht/Editor (MapLibre)
+  und Garmin-Uhren-App stehen noch aus** (nächste Meilensteine).
+- **Offen — Internal Testing:** Agent richtet interne Gruppe per
+  ASC-API ein, sobald Nutzer die `.p8`-Datei erneut hochlädt + ASC-E-Mail
+  nennt. Danach: Gruppe erstellen, Tester eintragen, Build zuweisen.
+- **Offen — sonst:** GitHub-Token-Widerruf nach letzter Session vom Nutzer
+  bestätigen lassen; MapLibre-SPM-Version mit erstem CI-Build verifizieren;
+  Garmin Connect-IQ-UUID/SDK (Entwicklerkonto) für Uhren-App; FTP-Zugang
+  (nur falls >125-MB-Thema wird).
+
+## 9. Aktualisierungs-Disziplin (Nutzeranweisung 2026-12-28)
+
+- Diese Datei ist **nach jeder Arbeits-Einheit** zu aktualisieren —
+  nicht „irgendwann". Vor Session-Ende: Chronologie-Eintrag + ggf.
+  §4/§8-Snapshot nachziehen und committen.
+- Jede neue Tatsache rein: Entscheidungen (ADR), Erfolge, Misserfolge,
+  Zugangsdaten-*Verweise* (Status/Ablage, nie Werte), Runner-/API-
+  Beobachtungen, offene Punkte mit nächstem Besitzer (Agent/Nutzer).
+- Secrets-Werte selbst stehen **niemals** hier (ADR-004) — nur, wo sie
+  liegen und seit wann/wann vernichtet.
 
 ## 4. Zugangsdaten & Konten (nur Verweise!)
 
 | Dienst | Zweck | Status | Ablage des Secrets | Notiz |
 |---|---|---|---|---|
-| GitHub | Repo-Hosting | ⏳ Zugang folgt | Passwortmanager des Nutzers (später) | Nur Token/SSH-Key, kein Passwort hier |
-| (künftig) FTP-Server | Auslagerung großer Dateien > Budget | ⏳ Zugang folgt | Passwortmanager des Nutzers (später) | Erst ab >~100 MB relevant |
-| (künftig) Routing-API-Key | ORS/Valhalla/Stadia | ⏳ offen (s. Fragen) | lokale `.env` (gitignored) | Key-ID hier, Wert nie |
-| (künftig) Apple Developer | TestFlight/UDID-Verteilung | ⏳ offen | Passwortmanager | 99 $/Jahr, nur wenn nötig |
+| GitHub | Repo-Hosting `dejay58/laufgenau` (öffentlich) | ✅ läuft | Nutzer-Token (Fine-grained PAT), **Widerruf nach jeder Session durch Nutzer** (zuletzt angefordert, Bestätigung offen) | Nur für dieses Repo nutzen, nie andere Projekte ansehen |
+| FTP-Server | Auslagerung großer Dateien > Budget | ⏳ Zugang folgt | Passwortmanager des Nutzers (später) | Erst ab >~100 MB relevant |
+| Apple Developer | TestFlight-Verteilung | ✅ aktiv, Team-ID `H4JX7W5JSY` | — (Team-ID kein Geheimnis) | Bundle-ID `com.laufgenau.app`, App-Record-ID `6853180868` |
+| Apple Signing | Distribution-Cert + Profil `LaufGenau` | ✅ beide gültig bis 2027-12-28 | Nur als GitHub-Secrets (`APPLE_CERTIFICATE_P12_B64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_PROVISIONING_PROFILE_B64`) | Lokale Schlüsseldateien vernichtet; bei Ablauf neu ausstellen |
+| App Store Connect API | CI-Upload (pilot) | ✅ aktiv, Key-ID `6HY4PNG3LP`, Issuer-ID im Repo-Verlauf notiert | `.p8`-PEM nur als GitHub-Secret `APP_STORE_CONNECT_API_KEY` + Originaldatei im Nutzer-Downloads | Für ASC-API-Aktionen (Internal Testing) bitte Datei erneut bereitstellen |
+| Routing-APIs | OSRM-foot/Valhalla public | ✅ in Nutzung (kostenlos) | keine Keys nötig | Später ggf. eigener Server |
 
 ## 5. Technische Fakten / Fallstricke (dauerhaft merken)
 
