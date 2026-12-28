@@ -342,3 +342,12 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
   parallele Matrix [macos-latest, macos-15, macos-26-intel] (fail-fast:
   false); Upload-Job unabhängig (kein needs) auf macos-26-intel —
   der Intel-Pool ist der "andere" Ausweich-Pool weg von ARM.
+
+### 2026-12-28 (15) — Upload erreichte Apple-Validierung (Signing OK)
+- ✅ Archiv+Export+Signierung+API-Auth funktionieren (altool/pilot erreichte
+  Apple-Server). Build-Beine: Intel+macos-latest in Dispatch-Run erfolgreich.
+- ❌ Apple-Validierung: 90022 Icon 120x120 fehlt, 90023 iPad-Icon 152 fehlt,
+  90474 iPad-Orientierungen unvollständig (Family war 1,2).
+- 🔧 Fix: iPhone-only (TARGETED_DEVICE_FAMILY=1) + generiertes
+  AppIcon-Set inkl. 1024 Marketing-Icon (Assets.xcassets/AppIcon).
+  (SDK-Warnung 90725 erst ab April 2027 relevant.)
