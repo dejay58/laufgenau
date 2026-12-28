@@ -1,6 +1,6 @@
 # PLAN.md — LaufGenau: exakte Rundlauf-Routen (Arbeitsname)
 
-Stand: 2026-12-28. Entscheidungen & Gedächtnis: siehe `GEDAECHTNIS.md`.
+Stand: 2026-12-28. Entscheidungen & Gedächtnis: siehe lokales Projektgedächtnis (außerhalb des Repos, FTP-Backup).
 
 ## 1. Zielbild
 

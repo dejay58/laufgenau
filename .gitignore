@@ -1,9 +1,12 @@
 # Build & IDE
 .build/ DerivedData/ *.xcworkspace/xcuserdata/ Pods/ node_modules/ dist/ build/
-# Secrets — NIE einchecken (s. GEDAECHTNIS §4)
+# Secrets — NIE einchecken (s. lokales Gedächtnis §4)
 .env .env.* *.p12 *.mobileprovision credentials* *.key
 # OS / Allgemein
 .DS_Store Thumbs.db
-# Große Daten -> FTP-Auslagerung (GEDAECHTNIS §6), nicht ins Git
+# Große Daten -> FTP-Auslagerung (lokales Gedächtnis §6), nicht ins Git
 *.mbtiles *.osm.pbf dem/ tiles/
 certs/
+
+# Projektgedaechtnis: lokal + FTP-Backup, niemals im Repo
+GEDAECHTNIS.md

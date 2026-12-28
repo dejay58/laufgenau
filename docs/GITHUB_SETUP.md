@@ -13,7 +13,7 @@ Push → GitHub Actions (macOS-Runner) → xcodegen (project.yml)
 ## Einmalige Einrichtung (Reihenfolge)
 
 1. **GitHub-Zugangsdaten** vom Nutzer entgegennehmen (Pat/SSH-Key in
-   Passwortmanager, nie im Klartext ins Repo — GEDAECHTNIS §4/ADR-004).
+   Passwortmanager, nie im Klartext ins Repo — lokales Gedächtnis §4/ADR-004).
    Repo `laufgenau` anlegen, diesen Ordner als Repo-Root pushen
    (`.github/workflows/ios-ci.yml` wird automatisch erkannt).
 2. **Apple Developer Program** (99 $/Jahr) — Anmeldung geht im Browser/
@@ -52,7 +52,7 @@ Push → GitHub Actions (macOS-Runner) → xcodegen (project.yml)
 ## Ablage & Budget
 
 - Secrets: nur als GitHub-Secrets / Passwortmanager, **nie** im Repo.
-- Repo-/Ordnerbudget 125 MB bleibt (GEDAECHTNIS §6); `.gitignore`
+- Repo-/Ordnerbudget 125 MB bleibt (lokales Gedächtnis §6); `.gitignore`
   schließt Builds, `.env` und große Daten (→ FTP-Auslagerung später).
 
 ## Update 2026-12-28: Repo öffentlich + Runner-Fallback
