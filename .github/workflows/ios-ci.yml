@@ -5,15 +5,18 @@ name: iOS CI → TestFlight
 # ios/project.yml generiert — das .xcodeproj liegt NICHT im Repo.
 #
 # Runner-Fallback (Nutzerhinweis 2026-12-28): Erst macos-latest; wird der
-# Job abgebrochen (Runner-Label weg/busy) oder schlägt er fehl, läuft
+# Job abgebrochen (Runner busy/label retired) oder schlägt er fehl, läuft
 # automatisch ein zweiter Versuch auf macos-15 (anderer Runner-Pool).
-# macos-14 ist 2026 retired (Jobs wurden sofort cancelled) — nicht mehr nutzen.
+# WICHTIG: Fallback-Jobs brauchen always() im if — sonst überspringt
+# GitHub sie nach einem fehlgeschlagenen needs-Job automatisch.
+# macos-14 ist 2026 retired (Jobs wurden sofort cancelled).
 # Öffentliches Repo: Standard-Runner-Minuten sind für Public Repos kostenlos.
 #
-# Ablauf: Push auf main → Compile-Check + Tests (ohne Signierung).
-#         Manuell (workflow_dispatch) mit upload=true + Secrets → TestFlight.
-# Benötigte Secrets (später, wenn Apple Developer aktiv ist) — siehe
-# docs/GITHUB_SETUP.md. Fehlen sie, überspringt der TestFlight-Schritt sauber.
+# Ablauf: Push auf main → Compile-Check + Tests (build, ggf. Fallback).
+#         Manuell (workflow_dispatch, upload=true) → zusätzlich Upload-Job
+#         (läuft, wenn build ODER Fallback erfolgreich war; nur interne
+#         TestFlight-Gruppe — kein External Review, keine Veröffentlichung).
+# Secrets: siehe docs/GITHUB_SETUP.md.
 
 on:
   push:
@@ -34,23 +37,40 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-app
 
-      - name: TestFlight-Upload überspringen (Secrets/Event prüfen)
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.upload_testflight) }}
-        run: echo "Kein Upload angefordert - nur Compile-Check. Fuer TestFlight den Workflow manuell mit upload=true starten (nach GITHUB_SETUP.md)."
+  build-fallback:
+    name: Bauen (Fallback macos-15)
+    needs: build
+    if: ${{ always() && (needs.build.result == 'cancelled' || needs.build.result == 'failure') }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-app
 
-      # --- TestFlight-Upload (manuell, nur mit allen Apple-Secrets). ---
-      # Secrets: APPLE_CERTIFICATE_P12_B64, APPLE_CERTIFICATE_PASSWORD,
-      # APPLE_PROVISIONING_PROFILE_B64, APP_STORE_CONNECT_API_KEY_ID,
-      # APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY (.p8-PEM).
+  upload:
+    name: TestFlight-Upload (intern)
+    needs: [build, build-fallback]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.upload_testflight && (needs.build.result == 'success' || needs.build-fallback.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APPLE_CERTIFICATE_P12_B64: ${{ secrets.APPLE_CERTIFICATE_P12_B64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_PROVISIONING_PROFILE_B64: ${{ secrets.APPLE_PROVISIONING_PROFILE_B64 }}
+      ASC_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      ASC_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      ASC_API_KEY_PEM: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode-Version wählen
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: XcodeGen installieren + Projekt generieren
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
       - name: Archiv bauen + zu TestFlight hochladen
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight }}
-        env:
-          APPLE_CERTIFICATE_P12_B64: ${{ secrets.APPLE_CERTIFICATE_P12_B64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_PROVISIONING_PROFILE_B64: ${{ secrets.APPLE_PROVISIONING_PROFILE_B64 }}
-          ASC_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          ASC_API_KEY_PEM: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
         run: |
           set -euo pipefail
           for v in APPLE_CERTIFICATE_P12_B64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISIONING_PROFILE_B64 ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_PEM; do
@@ -101,13 +121,3 @@ jobs:
           PYEOF
           command -v fastlane >/dev/null 2>&1 || gem install fastlane -N
           fastlane pilot upload --ipa "$RUNNER_TEMP/export/LaufGenau.ipa" --api_key_path "$TMP/api_key.json" --skip_waiting_for_build_processing
-
-  build-fallback:
-    name: Bauen (Fallback macos-15)
-    needs: build
-    if: ${{ needs.build.result == 'cancelled' || needs.build.result == 'failure' }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/build-app

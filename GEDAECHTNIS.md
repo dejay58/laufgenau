@@ -322,3 +322,13 @@ Apple-Developer-Anmeldung, Wahl des ersten Routing-API-Keys.
 - ⏳ Finale Kette braucht erneut kurz den GitHub-Token: Repo öffentlich
   stellen, Commits pushen, Secrets per API setzen, Workflow manuell mit
   upload_testflight=true starten, Fehler iterieren bis Build verarbeitet ist.
+
+### 2026-12-28 (13) — Runner-Fallback gefixt (always()), Upload entkoppelt
+- ⚠️ Push-Run: macos-latest-Job nach ~15 Min. Queue `cancelled` (kein Runner),
+  Fallback wurde **übersprungen** — GitHub überspringt needs-Jobs ohne
+  Statusfunktion im `if` automatisch. Fix: `always() && (cancelled||failure)`.
+- 🔧 Struktur neu: `build` (macos-latest) → `build-fallback` (macos-15,
+  always()-Gate) → `upload` (macos-15, läuft bei Erfolg eines Beines,
+  nur intern/TestFlight, kein External Review).
+- Repo auf öffentlich gestellt (vorher Secret-Scan sauber, certs/ untracked).
+  Alle 6 Secrets per API gesetzt (201er). Nutzer: TestFlight nicht öffentlich.
