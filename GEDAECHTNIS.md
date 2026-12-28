@@ -165,6 +165,29 @@
   (SPM-Version hier nicht verifizierbar → erst nach erstem CI-Build,
   um den ersten Build nicht an einer geratenen Versionsnummer zu brechen).
 
+### 2026-12-28 (7) — GitHub-Key: strenge Nutzungsregeln (Nutzeranweisung)
+- Nutzer stellt einen GitHub-Key **mit Admin-Rechten, nur für kurze Zeit**
+  zur Verfügung (Key selbst noch nicht eingetroffen).
+- 🔒 **HARTE GRENZE:** Kein anderes Projekt/Repo des Nutzers öffnen,
+  auflisten, lesen oder verändern. Einzige erlaubte Objekte:
+  (1) ein NEUES Repo nur für LaufGenau, (2) Push dieses Projekts,
+  (3) Actions/CI-Läufe nur in diesem Repo, (4) TestFlight-Vorbereitung.
+  Nicht einmal `GET /user/repos` (Repo-Liste) ist nötig/erlaubt —
+  für die Repo-Erstellung reicht `GET /user` (nur der eigene Login-Name).
+- 🔑 **Eigener Key — ehrliche Technik+Policy:** GitHubs öffentliche API
+  erlaubt es einem PAT nicht, einen neuen PAT zu „prägen" (kein solcher
+  Endpunkt). Einen persistierenden Admin-Key für den Agenten zu erzeugen
+  würde zudem den Zweck „nur kurze Zeit" aushebeln. Daher: bereitgestellten
+  Key nur **ephemeral für diese Sitzung** nutzen (nie in Dateien/Git/Log
+  speichern), danach Nutzer widerruft ihn sofort. Falls überhaupt ein
+  eigener Schlüssel: nur repo-scoped (Deploy-Key/App-Token, widerrufbar),
+  nie Admin, nie persistiert in der Workspace-Snapshot.
+- 🍎 **TestFlight braucht mehr als GitHub:** Apple-Developer-Anmeldung
+  (Nutzer, Web/iPhone) + App-Store-Connect-API-Key + Signing-Material als
+  Repo-Secrets. GitHub-Admin allein kann keinen TestFlight-Upload erzeugen.
+- ✅ Lokal vorbereitet: `git init -b main`, Commit `4b6742c`
+  (39 Dateien), Secret-Scan vor Commit sauber, 1 MB / 125 MB.
+
 <!-- Neue Einträge immer HIER oberhalb dieser Zeile anhängen. -->
 
 ## 4. Zugangsdaten & Konten (nur Verweise!)
