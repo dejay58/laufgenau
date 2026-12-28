@@ -7,6 +7,7 @@ import SwiftUI
 /// Antippen eines Ergebnisses öffnet Detailansicht mit Karte + Editor.
 struct ContentView: View {
     @StateObject private var locationManager = LocationManager()
+    @StateObject private var savedStore = SavedRoutesStore.shared
     @State private var targetKm: Double = 5.0
     @State private var maxElevationMeters: Double = 50
     @State private var surface: SurfacePreset = .unpavedPreferred
@@ -168,12 +169,42 @@ struct ContentView: View {
                         }
                     }
                 }
+                if !savedStore.routes.isEmpty {
+                    Section("Favoriten (offline)") {
+                        ForEach(savedStore.routes) { saved in
+                            let candidate = saved.toCandidate()
+                            let req = RouteRequest(
+                                start: saved.polyline.first ?? wienFallback,
+                                targetDistanceMeters: saved.distanceMeters,
+                                maxElevationGainMeters: maxElevationMeters,
+                                maxElevationRangeMeters: maxElevationMeters,
+                                surface: surface,
+                                trafficAvoidance: trafficAvoidance,
+                                routeKind: saved.routeKind
+                            )
+                            NavigationLink {
+                                RouteDetailView(candidate: candidate, request: req)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(saved.name).font(.headline)
+                                    Text(String(format: "%.2f km · Anstieg %.0f m · %@",
+                                                saved.distanceMeters / 1000,
+                                                saved.elevationGainMeters,
+                                                saved.routeKind == .loopNoTurnaround ? "Runde" : "Wende"))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .onDelete { savedStore.delete(at: $0) }
+                    }
+                }
                 Section("Garmin Vivoactive 5") {
                     Text("Kurs an die Uhr folgt mit der Connect-IQ-App (M4). Datenformat: garmin/COURSE_FORMAT.md")
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("LaufGenau")
+            .navigationTitle("RunningMaps")
             .onAppear { acquireAtStartIfNeeded() }
             .sheet(isPresented: $showingStartPicker) {
                 StartPickerView(initialCenter: displayStart ?? wienFallback) { picked in

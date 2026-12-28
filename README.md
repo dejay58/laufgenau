@@ -1,4 +1,4 @@
-# LaufGenau (Arbeitsname)
+# RunningMaps (ehem. LaufGenau)
 iPhone-Lauf-Routenplaner: exakte Rundkurse (z. B. 5,00 km), flach nach
 Höhenbudget, Oberfläche wählbar (befestigt/Schotter/unbefestigt),
 verkehrsarme Straßen weich bevorzugt, Sprach-Navigation beim Laufen,

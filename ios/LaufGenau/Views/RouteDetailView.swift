@@ -9,7 +9,10 @@ import UIKit
 /// skaliert die Wegpunkte iterativ, bis die Länge im Zielkorridor liegt.
 struct RouteDetailView: View {
     @StateObject private var model: RouteDetailModel
+    @StateObject private var savedStore = SavedRoutesStore.shared
     @State private var editMode: EditMode = .move
+    @State private var showingSaveAlert = false
+    @State private var saveName = ""
 
     enum EditMode {
         case move, add
@@ -62,6 +65,30 @@ struct RouteDetailView: View {
             .padding()
         }
         .navigationTitle("Route")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                let alreadySaved = savedStore.isSaved(model.candidate)
+                Button {
+                    saveName = String(format: "%.1f km · %@",
+                                      model.candidate.distanceMeters / 1000,
+                                      model.candidate.routeKind == .loopNoTurnaround ? "Runde" : "Strecke")
+                    showingSaveAlert = true
+                } label: {
+                    Image(systemName: alreadySaved ? "star.fill" : "star")
+                        .foregroundStyle(alreadySaved ? .yellow : .primary)
+                }
+                .accessibilityLabel(alreadySaved ? "Als Favorit gespeichert" : "Als Favorit speichern")
+            }
+        }
+        .alert("Route speichern", isPresented: $showingSaveAlert) {
+            TextField("Name (z. B. Abendrunde Prater)", text: $saveName)
+            Button("Speichern") {
+                savedStore.save(candidate: model.candidate, name: saveName)
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Die Route wird lokal gespeichert und ist auch offline verfügbar.")
+        }
         .task { await model.loadElevationProfile() }
     }
 

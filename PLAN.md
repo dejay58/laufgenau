@@ -1,4 +1,4 @@
-# PLAN.md — LaufGenau: exakte Rundlauf-Routen (Arbeitsname)
+# PLAN.md — RunningMaps (ehem. LaufGenau): exakte Rundlauf-Routen
 
 Stand: 2026-12-28. Entscheidungen & Gedächtnis: siehe lokales Projektgedächtnis (außerhalb des Repos, FTP-Backup).
 

@@ -34,7 +34,7 @@ class CourseView extends Ui.View {
         dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
         var text = (pointCount > 0)
             ? "Kurs: " + courseId + "\n" + totalMeters + " m"
-            : "LaufGenau\nKein Kurs — bitte\nin der App Route\nan die Uhr senden";
+            : "RunningMaps\nKein Kurs — bitte\nin der App Route\nan die Uhr senden";
         dc.drawText(dc.getWidth() / 2, dc.getHeight() / 2,
                     Gfx.FONT_MEDIUM, text,
                     Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
