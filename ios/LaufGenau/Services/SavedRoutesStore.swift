@@ -100,7 +100,11 @@ final class SavedRoutesStore: ObservableObject {
     }
 
     func isSaved(_ candidate: RouteCandidate) -> Bool {
-        routes.contains { saved in
+        savedRoute(matching: candidate) != nil
+    }
+
+    func savedRoute(matching candidate: RouteCandidate) -> SavedRoute? {
+        routes.first { saved in
             abs(saved.distanceMeters - candidate.distanceMeters) < 1.0 &&
             saved.polyline.count == candidate.polyline.count &&
             saved.polyline.first == candidate.polyline.first

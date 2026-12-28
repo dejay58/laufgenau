@@ -168,6 +168,9 @@ struct ContentView: View {
                             }
                         }
                     }
+                    .onDelete { offsets in
+                        results.remove(atOffsets: offsets)
+                    }
                 }
                 if !savedStore.routes.isEmpty {
                     Section("Favoriten (offline)") {

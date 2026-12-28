@@ -8,10 +8,12 @@ import UIKit
 /// (Distanz/Höhe/Surface/Verkehr/Manöver). "Auf Ziel-Distanz trimmen"
 /// skaliert die Wegpunkte iterativ, bis die Länge im Zielkorridor liegt.
 struct RouteDetailView: View {
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var model: RouteDetailModel
     @StateObject private var savedStore = SavedRoutesStore.shared
     @State private var editMode: EditMode = .move
     @State private var showingSaveAlert = false
+    @State private var showingDeleteAlert = false
     @State private var saveName = ""
 
     enum EditMode {
@@ -66,19 +68,39 @@ struct RouteDetailView: View {
         }
         .navigationTitle("Route")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                let alreadySaved = savedStore.isSaved(model.candidate)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                let matchingSaved = savedStore.savedRoute(matching: model.candidate)
+                if matchingSaved != nil {
+                    Button(role: .destructive) {
+                        showingDeleteAlert = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(.red)
+                    }
+                    .accessibilityLabel("Gespeicherte Route löschen")
+                }
                 Button {
                     saveName = String(format: "%.1f km · %@",
                                       model.candidate.distanceMeters / 1000,
                                       model.candidate.routeKind == .loopNoTurnaround ? "Runde" : "Strecke")
                     showingSaveAlert = true
                 } label: {
-                    Image(systemName: alreadySaved ? "star.fill" : "star")
-                        .foregroundStyle(alreadySaved ? .yellow : .primary)
+                    Image(systemName: matchingSaved != nil ? "star.fill" : "star")
+                        .foregroundStyle(matchingSaved != nil ? .yellow : .primary)
                 }
-                .accessibilityLabel(alreadySaved ? "Als Favorit gespeichert" : "Als Favorit speichern")
+                .accessibilityLabel(matchingSaved != nil ? "Als Favorit gespeichert" : "Als Favorit speichern")
             }
+        }
+        .alert("Route löschen?", isPresented: $showingDeleteAlert) {
+            Button("Löschen", role: .destructive) {
+                if let saved = savedStore.savedRoute(matching: model.candidate) {
+                    savedStore.delete(id: saved.id)
+                    dismiss()
+                }
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Diese gespeicherte Route wird dauerhaft vom Gerät entfernt.")
         }
         .alert("Route speichern", isPresented: $showingSaveAlert) {
             TextField("Name (z. B. Abendrunde Prater)", text: $saveName)
