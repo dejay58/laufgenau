@@ -56,9 +56,10 @@ struct GarminCourseEncoder {
     static func courseId(for candidate: RouteCandidate) -> String {
         var hash = 5381
         for point in candidate.polyline {
-            hash = (hash * 33) &+ Int(point.latitude * 1e5)
-            hash = (hash * 33) &+ Int(point.longitude * 1e5)
+            // ACHTUNG: &* (nicht * in Klammern!) — sonst Overflow-Trap im CI-Test.
+            hash = (hash &* 33) &+ Int(point.latitude * 1e5)
+            hash = (hash &* 33) &+ Int(point.longitude * 1e5)
         }
-        return "lg-\(abs(hash))"
+        return "lg-\(hash.magnitude)"
     }
 }

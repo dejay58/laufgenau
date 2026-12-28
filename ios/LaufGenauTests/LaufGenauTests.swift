@@ -37,7 +37,7 @@ final class LaufGenauTests: XCTestCase {
         let hill = ElevationStats.gainAndRange(heights: [0, 2, 4, 6, 8, 10, 10, 10])
         XCTAssertGreaterThan(hill.gain, 4)
         XCTAssertLessThan(hill.gain, 12)
-        XCTAssertEqual(hill.range, 10, accuracy: 1.5)
+        XCTAssertEqual(hill.range, 8, accuracy: 0.6) // geglättet: min 2, max 10
     }
 
     func testGeneratorConvergesWithFakeProvider() async {
