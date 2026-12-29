@@ -56,15 +56,40 @@ class ASC:
             "Content-Type": "application/json",
         })
 
-    def request(self, method: str, path: str, payload=None, params=None):
+    def request_with_status(self, method: str, path: str, payload=None, params=None):
         if time.time() - self.token_created > 600:
             self._refresh()
         response = self.session.request(method, BASE + path, json=payload, params=params, timeout=45)
-        if response.status_code >= 400:
-            raise RuntimeError(f"ASC HTTP {response.status_code} bei {method} {path}")
-        if not response.content:
-            return None
-        return response.json()
+        if response.status_code >= 400 or not response.content:
+            return response.status_code, None
+        return response.status_code, response.json()
+
+    def request(self, method: str, path: str, payload=None, params=None):
+        status, data = self.request_with_status(method, path, payload, params)
+        if status >= 400:
+            raise RuntimeError(f"ASC HTTP {status} bei {method} {path}")
+        return data
+
+    def assign_to_group(self, build_id: str) -> None:
+        """Weist die Gruppe zu und wartet auf ASCs kurze Konsistenzverzögerung.
+
+        Kurz nach VALID kann ASC die Build-Ressource zwar bereits per GET
+        liefern, die Relationship aber noch mit 404 beantworten. Nur diese
+        transienten Zustände werden wiederholt; Berechtigungsfehler bleiben
+        sofort sichtbar.
+        """
+        path = f"/v1/builds/{build_id}/relationships/betaGroups"
+        payload = {"data": [{"type": "betaGroups", "id": GROUP_ID}]}
+        delays = (10, 20, 40, 80, 160)
+        for attempt in range(len(delays) + 1):
+            if build_id in self.group_build_ids():
+                return
+            status, _ = self.request_with_status("POST", path, payload)
+            if status < 400:
+                return
+            if status not in {404, 409, 503} or attempt == len(delays):
+                raise RuntimeError(f"ASC HTTP {status} bei POST {path}")
+            time.sleep(delays[attempt])
 
     def builds(self):
         result = self.request("GET", "/v1/builds", params={
@@ -112,10 +137,7 @@ def finalize() -> None:
                 "attributes": {"usesNonExemptEncryption": False},
             }
         })
-    if build_id not in asc.group_build_ids():
-        asc.request("POST", f"/v1/builds/{build_id}/relationships/betaGroups", {
-            "data": [{"type": "betaGroups", "id": GROUP_ID}]
-        })
+    asc.assign_to_group(build_id)
 
     # Unabhängige Endprüfung, nicht nur der Status des PATCH/POST.
     result = asc.request("GET", f"/v1/builds/{build_id}")
