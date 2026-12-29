@@ -215,7 +215,7 @@ struct ContentView: View {
                     if !uploadStatus.isEmpty {
                         Text(uploadStatus)
                             .font(.footnote)
-                            .foregroundStyle(isUploadingLogs ? .secondary : .accentColor)
+                            .foregroundStyle(isUploadingLogs ? Color.secondary : Color.accentColor)
                     }
                     Text("Lokale JSONL-Logs ohne Koordinaten oder Zugangsdaten. Automatischer Upload: \(diagnosticSettings.automaticUpload ? "alle \(diagnosticSettings.intervalMinutes) Min." : "aus").")
                         .font(.caption)
