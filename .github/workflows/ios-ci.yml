@@ -61,7 +61,7 @@ jobs:
           xcode-version: latest-stable
       - name: XcodeGen installieren + Projekt generieren
         run: |
-          brew install xcodegen
+          brew install --quiet xcodegen || brew install xcodegen
           cd ios && xcodegen generate
       - name: Archiv bauen + zu TestFlight hochladen
         run: |
