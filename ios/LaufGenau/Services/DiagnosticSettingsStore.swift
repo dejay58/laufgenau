@@ -30,6 +30,7 @@ final class DiagnosticSettingsStore: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let storageKey = "runningmaps.diagnostics.settings.v1"
+    private let lastSuccessfulUploadKey = "runningmaps.diagnostics.lastSuccessfulUpload.v1"
     private let keychainService = "com.laufgenau.app.diagnostics"
     private let keychainUsernameAccount = "ftp-username"
     private let keychainPasswordAccount = "ftp-password"
@@ -42,6 +43,18 @@ final class DiagnosticSettingsStore: ObservableObject {
     @Published var useFTPS = true
     @Published var automaticUpload = false
     @Published var intervalMinutes = 15
+    /// Persistierter Zeitpunkt des letzten tatsächlich erfolgreichen Uploads.
+    /// Der Wert enthält keine Zugangsdaten und bleibt nach einem App-Neustart sichtbar.
+    @Published var lastSuccessfulUploadDate: Date?
+
+    var lastSuccessfulUploadText: String {
+        guard let lastSuccessfulUploadDate else { return "Noch kein erfolgreicher Upload" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: lastSuccessfulUploadDate)
+    }
 
     var isConfigured: Bool {
         !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -62,6 +75,15 @@ final class DiagnosticSettingsStore: ObservableObject {
         }
         username = loadKeychainValue(account: keychainUsernameAccount) ?? ""
         password = loadKeychainValue(account: keychainPasswordAccount) ?? ""
+        if let timestamp = defaults.object(forKey: lastSuccessfulUploadKey) as? NSNumber {
+            lastSuccessfulUploadDate = Date(timeIntervalSince1970: timestamp.doubleValue)
+        }
+    }
+
+    /// Wird nur nach einem erfolgreich abgeschlossenen Server-Upload aufgerufen.
+    func markUploadSucceeded(date: Date = Date()) {
+        lastSuccessfulUploadDate = date
+        defaults.set(date.timeIntervalSince1970, forKey: lastSuccessfulUploadKey)
     }
 
     func snapshot() -> FTPSettingsSnapshot {

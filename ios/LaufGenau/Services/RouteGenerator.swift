@@ -25,6 +25,45 @@ struct RouteGenerator: Sendable {
         )
     }
 
+    /// Routing mit einem segmentweisen Fallback. Manche OSRM-Instanzen
+    /// lehnen einen Route-Call mit identischem erstem und letztem Wegpunkt ab.
+    /// Der Fallback routet dieselben segments einzeln und setzt sie zusammen;
+    /// Geometrie- und Höhenfilter bleiben unverändert.
+    private func routeWithFallback(
+        through waypoints: [GeoPoint],
+        request: RouteRequest
+    ) async throws -> [GeoPoint] {
+        do {
+            let route = try await provider.route(through: waypoints)
+            guard route.count > 1 else { throw RoutingError.noRoute }
+            return route
+        } catch {
+            guard waypoints.count > 2 else { throw error }
+            var fields = [
+                "waypoint_count": String(waypoints.count),
+                "segment_count": String(waypoints.count - 1)
+            ]
+            fields["error"] = DiagnosticErrorCode.routing(error)
+            record(.routing, "routing_segment_fallback", request: request, fields: fields)
+
+            var combined: [GeoPoint] = []
+            for index in 0..<(waypoints.count - 1) {
+                let segment = try await provider.route(
+                    through: [waypoints[index], waypoints[index + 1]]
+                )
+                guard segment.count > 1 else { throw RoutingError.noRoute }
+                if combined.isEmpty {
+                    combined.append(contentsOf: segment)
+                } else {
+                    // Den gemeinsamen Endpunkt nur einmal übernehmen.
+                    combined.append(contentsOf: segment.dropFirst())
+                }
+            }
+            guard combined.count > 1 else { throw RoutingError.noRoute }
+            return combined
+        }
+    }
+
     private struct LoopShape {
         var intermediateCount: Int
         var endGapFraction: Double
@@ -44,6 +83,8 @@ struct RouteGenerator: Sendable {
             "acceptable_error_m": String(format: "%.2f", acceptableError)
         ])
 
+        var bestFallback: LoopSearchResult?
+        var bestFallbackError = Double.greatestFiniteMagnitude
         for shape in loopShapes(for: request) {
             let shapeID = "\(shape.intermediateCount)-\(shape.endGapFraction)"
             record(.generation, "loop_shape_started", request: request, fields: [
@@ -59,6 +100,10 @@ struct RouteGenerator: Sendable {
             // noch weitere Formen durchprobieren. Das halbiert typischer-
             // weise die Zahl der Routing-Aufrufe.
             let distanceError = abs(result.length - request.targetDistanceMeters)
+            if distanceError < bestFallbackError {
+                bestFallback = result
+                bestFallbackError = distanceError
+            }
             let accepted = distanceError <= acceptableError
             record(.distance, "loop_candidate_checked", request: request, fields: [
                 "heading": String(format: "%.1f", headingDegrees),
@@ -74,6 +119,17 @@ struct RouteGenerator: Sendable {
                 ])
                 return result.polyline
             }
+        }
+        if let bestFallback {
+            // Best-so-far bleibt sichtbar, statt bei einer nicht konvergenten
+            // Bisektion komplett keine Ausgabe zu erzeugen. Die tatsächliche
+            // Distanz wird in der UI weiterhin ausgewiesen und eine Abweichung
+            // wird ausdrücklich als Warnung gezeigt.
+            record(.generation, "loop_search_best_effort", request: request, fields: [
+                "heading": String(format: "%.1f", headingDegrees),
+                "error_m": String(format: "%.2f", bestFallbackError)
+            ])
+            return bestFallback.polyline
         }
         record(.generation, "loop_search_failed", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees)
@@ -104,9 +160,9 @@ struct RouteGenerator: Sendable {
         var distanceRejections = 0
 
         // Erst der realistische Radius (Faktor 1.0), danach Bisektion.
-        // Fünf gezielte Versuche sind für die Distanzkalibrierung genug;
-        // die Form-/Richtungsvielfalt kommt aus den parallelen Batches.
-        for iteration in 0..<5 {
+        // Acht Versuche decken auch Wegenetz-Wechsel ab; die Form- und
+        // Richtungsvielfalt kommt zusätzlich aus den parallelen Batches.
+        for iteration in 0..<8 {
             let scale = iteration == 0 ? 1.0 : (low + high) / 2
             let waypoints = loopWaypoints(
                 start: request.start,
@@ -125,7 +181,7 @@ struct RouteGenerator: Sendable {
             ])
             let route: [GeoPoint]
             do {
-                route = try await provider.route(through: waypoints)
+                route = try await routeWithFallback(through: waypoints, request: request)
             } catch {
                 routingFailures += 1
                 record(.routing, "routing_failed", request: request, fields: [
@@ -240,8 +296,8 @@ struct RouteGenerator: Sendable {
             "heading": String(format: "%.1f", headingDegrees)
         ])
 
-        for iteration in 0..<7 {
-            let scale = (low + high) / 2
+        for iteration in 0..<8 {
+            let scale = iteration == 0 ? 1.0 : (low + high) / 2
             let far = offsetPoint(
                 from: request.start,
                 headingDegrees: headingDegrees,
@@ -257,7 +313,7 @@ struct RouteGenerator: Sendable {
             ])
             let route: [GeoPoint]
             do {
-                route = try await provider.route(through: waypoints)
+                route = try await routeWithFallback(through: waypoints, request: request)
             } catch {
                 record(.routing, "routing_failed", request: request, fields: [
                     "mode": "out_and_back",
@@ -278,7 +334,10 @@ struct RouteGenerator: Sendable {
                 "error_m": String(format: "%.2f", error),
                 "acceptable_error_m": String(format: "%.2f", allowedError)
             ])
-            if error < bestError, error <= allowedError {
+            // Auch ein nicht exakt kalibrierter Kandidat ist besser als keine
+            // Ausgabe. Er bleibt durch die Distanzanzeige als Abweichung
+            // erkennbar; Höhen- und Rundenfilter werden nicht gelockert.
+            if error < bestError {
                 best = route
                 bestError = error
             }
@@ -357,20 +416,26 @@ struct RouteGenerator: Sendable {
 
     private func loopShapes(for request: RouteRequest) -> [LoopShape] {
         if request.loopEndToleranceMeters > 0 {
-            // Zuerst ein Ende knapp vor dem Start; danach alternative
-            // Formen und schließlich die strikt geschlossene Variante.
+            // Mehrere Seiten vermeiden scharfe, selbstkreuzende Straßenschleifen.
+            // Zuerst ein Ende knapp vor dem Start, danach alternative Formen
+            // und schließlich die strikt geschlossene Variante.
             return [
                 // 85 % des Limits als Routing-Puffer: OSRM snappt den
                 // Endpunkt minimal anders als die geometrische Wegpunktposition.
-                LoopShape(intermediateCount: 3, endGapFraction: 0.85),
+                LoopShape(intermediateCount: 5, endGapFraction: 0.85),
+                LoopShape(intermediateCount: 6, endGapFraction: 0.85),
                 LoopShape(intermediateCount: 4, endGapFraction: 0.85),
+                LoopShape(intermediateCount: 3, endGapFraction: 0.85),
+                LoopShape(intermediateCount: 5, endGapFraction: 0),
+                LoopShape(intermediateCount: 6, endGapFraction: 0),
                 LoopShape(intermediateCount: 3, endGapFraction: 0)
             ]
         }
         return [
-            LoopShape(intermediateCount: 3, endGapFraction: 0),
+            LoopShape(intermediateCount: 5, endGapFraction: 0),
+            LoopShape(intermediateCount: 6, endGapFraction: 0),
             LoopShape(intermediateCount: 4, endGapFraction: 0),
-            LoopShape(intermediateCount: 5, endGapFraction: 0)
+            LoopShape(intermediateCount: 3, endGapFraction: 0)
         ]
     }
 

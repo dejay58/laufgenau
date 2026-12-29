@@ -110,6 +110,7 @@ enum DiagnosticErrorCode {
             case .httpError: return "http_error"
             case .serverBusy(let statusCode): return "server_busy_\(statusCode)"
             case .noRoute: return "no_route"
+            case .heightDataUnavailable: return "height_data_unavailable"
             case .timeout: return "timeout"
             case .offline: return "offline"
             }

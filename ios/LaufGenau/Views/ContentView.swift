@@ -105,13 +105,13 @@ struct ContentView: View {
                         Text("Max. Höhenunterschied: \(Int(settingsStore.maxElevationMeters)) m")
                     }
                     if settingsStore.routeKind == .loopNoTurnaround {
-                        Picker("Endabstand zum Start", selection: $settingsStore.loopEndToleranceMeters) {
+                        Picker("Distanz zum Startpunkt", selection: $settingsStore.loopEndToleranceMeters) {
                             ForEach(0...10, id: \.self) { index in
                                 let meters = Double(index * 100)
-                                Text("\(Int(meters)) m").tag(meters)
+                                Text("max. \(Int(meters)) Meter").tag(meters)
                             }
                         }
-                        Text("0 m = zurück zum Start. Bei einem größeren Wert darf die Runde bis zu diesem Abstand vor dem Start enden.")
+                        Text("Maximaler Abstand zum Startpunkt: max. \(Int(settingsStore.loopEndToleranceMeters)) Meter. 0 Meter = zurück zum Start.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -165,8 +165,14 @@ struct ContentView: View {
                             }
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(String(format: "%d.  %.2f km  (Ziel %.1f km)",
-                                            index + 1, candidate.distanceMeters / 1000, settingsStore.targetKm))
+                                let targetDistance = lastRequest?.targetDistanceMeters
+                                    ?? settingsStore.targetKm * 1000
+                                let distanceError = abs(candidate.distanceMeters - targetDistance)
+                                let distanceWarning = distanceError > targetDistance * 0.005
+                                    ? String(format: " · Abweichung %.0f m", distanceError) : ""
+                                Text(String(format: "%d.  %.2f km  (Ziel %.1f km)%@",
+                                            index + 1, candidate.distanceMeters / 1000,
+                                            targetDistance / 1000, distanceWarning))
                                     .font(.headline)
                                 let loopValid = lastRequest.map { candidate.isValidLoop(for: $0) }
                                     ?? candidate.loopAnalysis.isSimpleLoop
@@ -201,17 +207,24 @@ struct ContentView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 12) {
-                        Button("FTP-Einstellungen") {
-                            showingDiagnosticSettings = true
-                        }
+                    VStack(alignment: .leading, spacing: 8) {
                         Button(isUploadingLogs ? "Upload läuft …" : "Logs jetzt hochladen") {
+                            // Nur der Upload wird ausgelöst. Das Settings-Sheet bleibt
+                            // ausschließlich dem separaten FTP-Button vorbehalten.
                             Task { @MainActor in
                                 await uploadLogs(reason: "manual")
                             }
                         }
+                        .buttonStyle(.borderedProminent)
                         .disabled(isUploadingLogs)
+                        Button("FTP-Einstellungen") {
+                            showingDiagnosticSettings = true
+                        }
+                        .buttonStyle(.bordered)
                     }
+                    Text("Letzter erfolgreicher Upload: \(diagnosticSettings.lastSuccessfulUploadText)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     if !uploadStatus.isEmpty {
                         Text(uploadStatus)
                             .font(.footnote)
@@ -591,6 +604,7 @@ struct ContentView: View {
                 settings: snapshot,
                 requestID: requestID ?? lastRequest?.diagnosticID
             )
+            diagnosticSettings.markUploadSucceeded()
             uploadStatus = "Upload erfolgreich: \(remotePath)"
         } catch let error as FTPLogUploadError {
             uploadStatus = error.localizedDescription

@@ -21,6 +21,43 @@ final class LaufGenauTests: XCTestCase {
         }
     }
 
+    /// Immer eine zu lange, aber gültig geschlossen Route: Der Generator muss
+    /// weiterhin den besten Kandidaten zurückgeben können.
+    private struct FixedLongRouteProvider: RoutingProvider {
+        func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+            guard let first = waypoints.first, let last = waypoints.last else { return [] }
+            let middle = GeoPoint(latitude: first.latitude, longitude: first.longitude + 0.02)
+            return [first, middle, last]
+        }
+        func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
+            Array(repeating: 0, count: max(1, polyline.count))
+        }
+    }
+
+    /// Simuliert einen OSRM-Server, der identische Start-/Endpunkte ablehnt.
+    private struct SegmentFallbackProvider: RoutingProvider {
+        func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+            if waypoints.count > 2, waypoints.first == waypoints.last {
+                throw RoutingError.noRoute
+            }
+            return waypoints
+        }
+        func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
+            Array(repeating: 0, count: max(1, polyline.count))
+        }
+    }
+
+    /// Nur die neue Rundform mit fünf Zwischenpunkten liefert eine Route.
+    private struct HigherVertexShapeProvider: RoutingProvider {
+        func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+            guard waypoints.count == 7 else { throw RoutingError.noRoute }
+            return waypoints
+        }
+        func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
+            Array(repeating: 0, count: max(1, polyline.count))
+        }
+    }
+
     // MARK: Tests
 
     func testHaversineOneDegreeLatitude() {
@@ -145,6 +182,51 @@ final class LaufGenauTests: XCTestCase {
             XCTAssertEqual(route.last, start)
             XCTAssertEqual(polylineLengthMeters(route), 2000, accuracy: 60)
         }
+    }
+
+    func testOutAndBackKeepsBestCandidateWhenCalibrationDoesNotConverge() async {
+        let start = GeoPoint(latitude: 0, longitude: 0)
+        let request = RouteRequest(
+            start: start, targetDistanceMeters: 2000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0, routeKind: .simpleOutAndBack
+        )
+        let route = await RouteGenerator(provider: FixedLongRouteProvider())
+            .generateOutAndBack(for: request, headingDegrees: 30)
+        XCTAssertNotNil(route)
+        if let route {
+            XCTAssertEqual(route.first, start)
+            XCTAssertEqual(route.last, start)
+        }
+    }
+
+    func testOutAndBackUsesSegmentsWhenRepeatedEndpointIsRejected() async {
+        let start = GeoPoint(latitude: 0, longitude: 0)
+        let request = RouteRequest(
+            start: start, targetDistanceMeters: 2000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0, routeKind: .simpleOutAndBack
+        )
+        let route = await RouteGenerator(provider: SegmentFallbackProvider())
+            .generateOutAndBack(for: request, headingDegrees: 30)
+        XCTAssertNotNil(route)
+        if let route {
+            XCTAssertEqual(route.first, start)
+            XCTAssertEqual(route.last, start)
+        }
+    }
+
+    func testLoopGeneratorTriesHigherVertexShape() async {
+        let start = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let request = RouteRequest(
+            start: start, targetDistanceMeters: 5000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0,
+            routeKind: .loopNoTurnaround, loopEndToleranceMeters: 300
+        )
+        let loop = await RouteGenerator(provider: HigherVertexShapeProvider())
+            .generateLoop(for: request, headingDegrees: 30)
+        XCTAssertNotNil(loop)
     }
 
     func testRemainingTextGerman() {
@@ -306,6 +388,7 @@ final class LaufGenauTests: XCTestCase {
 
     func testRoutingDiagnosticUsesStableErrorCode() {
         XCTAssertEqual(DiagnosticErrorCode.routing(RoutingError.noRoute), "no_route")
+        XCTAssertEqual(DiagnosticErrorCode.routing(RoutingError.heightDataUnavailable), "height_data_unavailable")
         XCTAssertEqual(DiagnosticErrorCode.routing(RoutingError.timeout), "timeout")
         XCTAssertEqual(
             DiagnosticErrorCode.routing(RoutingError.serverBusy(statusCode: 429)),

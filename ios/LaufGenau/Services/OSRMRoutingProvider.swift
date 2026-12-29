@@ -78,15 +78,17 @@ struct OSRMRoutingProvider: RoutingProvider {
     private struct HeightRequest: Encodable {
         struct ShapePoint: Encodable { var lat: Double; var lon: Double }
         var shape: [ShapePoint]
-        var range_height: Bool
+        /// Valhalla erwartet `range` (nicht `range_height`). False liefert das
+        /// benötigte eindimensionale `height`-Array.
+        var range: Bool
     }
-    private struct HeightResponse: Decodable { var height: [Double] }
+    private struct HeightResponse: Decodable { var height: [Double?] }
 
     func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
         let samples = ElevationStats.resampled(polyline, stepMeters: 25)
         let body = HeightRequest(
             shape: samples.map { HeightRequest.ShapePoint(lat: $0.latitude, lon: $0.longitude) },
-            range_height: true
+            range: false
         )
         guard let url = URL(string: heightURL) else { throw RoutingError.badURL }
         var request = URLRequest(url: url)
@@ -94,7 +96,17 @@ struct OSRMRoutingProvider: RoutingProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         let data = try await fetchWithRetry(request)
-        return try JSONDecoder().decode(HeightResponse.self, from: data).height
+        let response = try JSONDecoder().decode(HeightResponse.self, from: data).height
+        // Ein unvollständiges oder mit null gefülltes Profil darf nicht als
+        // flach oder als eingehaltenes Höhenbudget interpretiert werden.
+        guard response.count == samples.count else { throw RoutingError.heightDataUnavailable }
+        var heights: [Double] = []
+        heights.reserveCapacity(response.count)
+        for sample in response {
+            guard let height = sample else { throw RoutingError.heightDataUnavailable }
+            heights.append(height)
+        }
+        return heights
     }
 }
 
@@ -103,6 +115,7 @@ enum RoutingError: Error, LocalizedError {
     case httpError
     case serverBusy(statusCode: Int)
     case noRoute
+    case heightDataUnavailable
     case timeout
     case offline
 
@@ -116,6 +129,8 @@ enum RoutingError: Error, LocalizedError {
             return "Routing-Server ist gerade ausgelastet (HTTP \(code)). Bitte kurz warten und erneut versuchen."
         case .noRoute:
             return "Für diese Punkte konnte keine Laufstrecke gefunden werden."
+        case .heightDataUnavailable:
+            return "Für die gesamte Strecke stehen keine vollständigen Höhendaten zur Verfügung."
         case .timeout:
             return "Zeitüberschreitung beim Routing-Server. Bitte erneut versuchen."
         case .offline:
