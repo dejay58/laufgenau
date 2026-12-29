@@ -61,6 +61,8 @@ jobs:
           xcode-version: latest-stable
       - name: XcodeGen installieren
         run: scripts/install-xcodegen.sh
+      - name: FTPS-Abhängigkeit für vorhandene Toolchain vorbereiten
+        run: scripts/prepare-ftp-client.sh
       - name: Projekt generieren
         run: |
           export PATH="${RUNNER_TEMP}/runningmaps-xcodegen/xcodegen/bin:$PATH"
