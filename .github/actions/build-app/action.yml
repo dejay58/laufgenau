@@ -10,6 +10,9 @@ runs:
     - name: XcodeGen installieren
       shell: bash
       run: scripts/install-xcodegen.sh || { status=$?; echo "::error::XcodeGen-Installation fehlgeschlagen (Exit $status)"; exit "$status"; }
+    - name: FTPS-Abhängigkeit für vorhandene Toolchain vorbereiten
+      shell: bash
+      run: scripts/prepare-ftp-client.sh
     - name: Projekt generieren
       shell: bash
       working-directory: ios
