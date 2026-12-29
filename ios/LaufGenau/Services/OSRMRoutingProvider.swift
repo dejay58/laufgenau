@@ -166,8 +166,10 @@ struct OSRMRoutingProvider: RoutingProvider {
                 result += (byte & 31) << shift
                 shift += 5
                 if byte < 32 {
-                    let magnitude = result >> 1
-                    return (result & 1) == 1 ? -magnitude : magnitude
+                    // Polyline kodiert negative Werte mit bitweiser Komplementierung:
+                    // 1 bedeutet -1, 3 bedeutet -2 usw. Ein einfaches `-magnitude`
+                    // würde insbesondere bei -1 zu 0 statt -1 dekodieren.
+                    return (result & 1) == 1 ? ~(result >> 1) : (result >> 1)
                 }
                 guard shift <= 60 else { return nil }
             }
