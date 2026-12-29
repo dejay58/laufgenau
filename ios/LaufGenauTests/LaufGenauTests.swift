@@ -287,4 +287,29 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertFalse(analysis.isSimpleLoop)
         XCTAssertGreaterThan(analysis.repeatedEdgeCount, 0)
     }
+
+    func testRouteDiagnosticsKeepFailureCategoriesSeparate() {
+        let diagnostics = RouteDiagnostics(requestID: "test-request")
+        diagnostics.record(.routing, "routing_attempt")
+        diagnostics.record(.routing, "routing_failed")
+        diagnostics.record(.geometry, "geometry_rejected")
+        diagnostics.record(.distance, "distance_rejected")
+        diagnostics.record(.elevation, "elevation_missing")
+
+        XCTAssertEqual(diagnostics.value("routing_attempt"), 1)
+        XCTAssertEqual(diagnostics.value("routing_failed"), 1)
+        XCTAssertEqual(diagnostics.value("geometry_rejected"), 1)
+        XCTAssertEqual(diagnostics.value("distance_rejected"), 1)
+        XCTAssertEqual(diagnostics.value("elevation_missing"), 1)
+        XCTAssertEqual(diagnostics.value("elevation_budget_rejected"), 0)
+    }
+
+    func testRoutingDiagnosticUsesStableErrorCode() {
+        XCTAssertEqual(DiagnosticErrorCode.routing(RoutingError.noRoute), "no_route")
+        XCTAssertEqual(DiagnosticErrorCode.routing(RoutingError.timeout), "timeout")
+        XCTAssertEqual(
+            DiagnosticErrorCode.routing(RoutingError.serverBusy(statusCode: 429)),
+            "server_busy_429"
+        )
+    }
 }

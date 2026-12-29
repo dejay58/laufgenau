@@ -7,6 +7,23 @@ import Foundation
 /// erlaubtem Endabstand werden zurückgegeben.
 struct RouteGenerator: Sendable {
     var provider: RoutingProvider
+    var diagnostics: RouteDiagnostics? = nil
+
+    private func record(
+        _ category: DiagnosticCategory,
+        _ event: String,
+        request: RouteRequest,
+        fields: [String: String] = [:]
+    ) {
+        diagnostics?.record(category, event, fields: fields)
+    }
+
+    private func acceptableDistanceError(for request: RouteRequest) -> Double {
+        max(
+            request.toleranceMeters * 2,
+            min(100, request.targetDistanceMeters * 0.02)
+        )
+    }
 
     private struct LoopShape {
         var intermediateCount: Int
@@ -21,12 +38,18 @@ struct RouteGenerator: Sendable {
     /// Ein Kandidat für eine Himmelsrichtung. Nil bedeutet: keine echte,
     /// einfache Schleife im sinnvollen Distanzbereich gefunden.
     func generateLoop(for request: RouteRequest, headingDegrees: Double) async -> [GeoPoint]? {
-        let acceptableError = max(
-            request.toleranceMeters * 2,
-            min(100, request.targetDistanceMeters * 0.02)
-        )
+        let acceptableError = acceptableDistanceError(for: request)
+        record(.generation, "loop_search_started", request: request, fields: [
+            "heading": String(format: "%.1f", headingDegrees),
+            "acceptable_error_m": String(format: "%.2f", acceptableError)
+        ])
 
         for shape in loopShapes(for: request) {
+            let shapeID = "\(shape.intermediateCount)-\(shape.endGapFraction)"
+            record(.generation, "loop_shape_started", request: request, fields: [
+                "heading": String(format: "%.1f", headingDegrees),
+                "shape": shapeID
+            ])
             guard let result = await calibrateLoop(
                 for: request,
                 headingDegrees: headingDegrees,
@@ -35,10 +58,26 @@ struct RouteGenerator: Sendable {
             // Erster plausibler, geometrisch gültiger Kandidat: nicht
             // noch weitere Formen durchprobieren. Das halbiert typischer-
             // weise die Zahl der Routing-Aufrufe.
-            if abs(result.length - request.targetDistanceMeters) <= acceptableError {
+            let distanceError = abs(result.length - request.targetDistanceMeters)
+            let accepted = distanceError <= acceptableError
+            record(.distance, "loop_candidate_checked", request: request, fields: [
+                "heading": String(format: "%.1f", headingDegrees),
+                "shape": shapeID,
+                "length_m": String(format: "%.2f", result.length),
+                "error_m": String(format: "%.2f", distanceError),
+                "accepted": accepted ? "true" : "false"
+            ])
+            if accepted {
+                record(.generation, "loop_search_succeeded", request: request, fields: [
+                    "heading": String(format: "%.1f", headingDegrees),
+                    "shape": shapeID
+                ])
                 return result.polyline
             }
         }
+        record(.generation, "loop_search_failed", request: request, fields: [
+            "heading": String(format: "%.1f", headingDegrees)
+        ])
         return nil
     }
 
@@ -54,9 +93,15 @@ struct RouteGenerator: Sendable {
             intermediateCount: shape.intermediateCount,
             endGapFraction: shape.endGapFraction
         )
+        let acceptableError = acceptableDistanceError(for: request)
+        let shapeID = "\(shape.intermediateCount)-\(shape.endGapFraction)"
         var low = 0.5, high = 1.8
         var best: LoopSearchResult?
         var bestError = Double.greatestFiniteMagnitude
+        var attempts = 0
+        var routingFailures = 0
+        var geometryRejections = 0
+        var distanceRejections = 0
 
         // Erst der realistische Radius (Faktor 1.0), danach Bisektion.
         // Fünf gezielte Versuche sind für die Distanzkalibrierung genug;
@@ -70,15 +115,84 @@ struct RouteGenerator: Sendable {
                 intermediateCount: shape.intermediateCount,
                 endGapMeters: request.loopEndToleranceMeters * shape.endGapFraction
             )
-            guard let route = try? await provider.route(through: waypoints) else { break }
+            attempts += 1
+            record(.routing, "routing_attempt", request: request, fields: [
+                "heading": String(format: "%.1f", headingDegrees),
+                "shape": shapeID,
+                "iteration": String(iteration),
+                "scale": String(format: "%.4f", scale),
+                "waypoint_count": String(waypoints.count)
+            ])
+            let route: [GeoPoint]
+            do {
+                route = try await provider.route(through: waypoints)
+            } catch {
+                routingFailures += 1
+                record(.routing, "routing_failed", request: request, fields: [
+                    "heading": String(format: "%.1f", headingDegrees),
+                    "shape": shapeID,
+                    "iteration": String(iteration),
+                    "error": DiagnosticErrorCode.routing(error)
+                ])
+                break
+            }
+
             let length = polylineLengthMeters(route)
             let error = abs(length - request.targetDistanceMeters)
             let analysis = LoopAnalyzer.analyze(polyline: route)
             let hasTurnaround = ManeuverExtractor.extract(from: route)
                 .contains { $0.kind == .uTurn }
-            let valid = analysis.isSimpleLoop
-                && !hasTurnaround
-                && analysis.startEndGapMeters <= request.effectiveLoopEndToleranceMeters
+            var rejectionReasons: [String] = []
+            if analysis.repeatedEdgeCount > 0 { rejectionReasons.append("repeated_edges") }
+            if analysis.revisitedCellCount > 0 { rejectionReasons.append("revisited_cells") }
+            if analysis.selfIntersectionCount > 0 { rejectionReasons.append("self_intersection") }
+            if hasTurnaround { rejectionReasons.append("turnaround") }
+            if analysis.startEndGapMeters > request.effectiveLoopEndToleranceMeters {
+                rejectionReasons.append("end_gap")
+            }
+            if !analysis.isSimpleLoop && rejectionReasons.isEmpty {
+                rejectionReasons.append("invalid_geometry")
+            }
+            let valid = analysis.isSimpleLoop && rejectionReasons.isEmpty
+            let withinAcceptableError = error <= acceptableError
+
+            record(.routing, "routing_succeeded", request: request, fields: [
+                "heading": String(format: "%.1f", headingDegrees),
+                "shape": shapeID,
+                "iteration": String(iteration),
+                "point_count": String(route.count),
+                "length_m": String(format: "%.2f", length)
+            ])
+            let geometryFields: [String: String] = [
+                "heading": String(format: "%.1f", headingDegrees),
+                "shape": shapeID,
+                "iteration": String(iteration),
+                "repeated_edges": String(analysis.repeatedEdgeCount),
+                "revisited_cells": String(analysis.revisitedCellCount),
+                "self_intersections": String(analysis.selfIntersectionCount),
+                "turnaround": hasTurnaround ? "true" : "false",
+                "end_gap_m": String(format: "%.2f", analysis.startEndGapMeters),
+                "end_gap_limit_m": String(format: "%.2f", request.effectiveLoopEndToleranceMeters),
+                "reasons": rejectionReasons.isEmpty ? "none" : rejectionReasons.joined(separator: "|")
+            ]
+            record(.geometry, "geometry_check", request: request, fields: geometryFields)
+            if !valid {
+                geometryRejections += 1
+                record(.geometry, "geometry_rejected", request: request, fields: geometryFields)
+            }
+            if !withinAcceptableError {
+                distanceRejections += 1
+                record(.distance, "distance_rejected", request: request, fields: [
+                    "heading": String(format: "%.1f", headingDegrees),
+                    "shape": shapeID,
+                    "iteration": String(iteration),
+                    "length_m": String(format: "%.2f", length),
+                    "target_m": String(format: "%.2f", request.targetDistanceMeters),
+                    "error_m": String(format: "%.2f", error),
+                    "acceptable_error_m": String(format: "%.2f", acceptableError),
+                    "tolerance_m": String(format: "%.2f", request.toleranceMeters)
+                ])
+            }
 
             if valid {
                 if error < bestError {
@@ -86,6 +200,13 @@ struct RouteGenerator: Sendable {
                     bestError = error
                 }
                 if error <= request.toleranceMeters {
+                    record(.distance, "distance_accepted", request: request, fields: [
+                        "heading": String(format: "%.1f", headingDegrees),
+                        "shape": shapeID,
+                        "iteration": String(iteration),
+                        "length_m": String(format: "%.2f", length),
+                        "error_m": String(format: "%.2f", error)
+                    ])
                     return LoopSearchResult(polyline: route, length: length)
                 }
             }
@@ -93,6 +214,16 @@ struct RouteGenerator: Sendable {
             if length < request.targetDistanceMeters { low = scale } else { high = scale }
             if high - low < 0.01 { break }
         }
+        record(.generation, "calibration_finished", request: request, fields: [
+            "heading": String(format: "%.1f", headingDegrees),
+            "shape": shapeID,
+            "attempts": String(attempts),
+            "routing_failures": String(routingFailures),
+            "geometry_rejections": String(geometryRejections),
+            "distance_rejections": String(distanceRejections),
+            "best_error_m": bestError == Double.greatestFiniteMagnitude
+                ? "none" : String(format: "%.2f", bestError)
+        ])
         return best
     }
 
@@ -101,33 +232,72 @@ struct RouteGenerator: Sendable {
     /// per Bisektion auf die Ziel-Distanz kalibriert.
     func generateOutAndBack(for request: RouteRequest, headingDegrees: Double) async -> [GeoPoint]? {
         let baseHalfKm = request.targetDistanceMeters / 2 * 1.27 / 1000.0
+        let allowedError = acceptableDistanceError(for: request)
         var low = 0.5, high = 1.8
         var best: [GeoPoint]?
         var bestError = Double.greatestFiniteMagnitude
+        record(.generation, "out_and_back_started", request: request, fields: [
+            "heading": String(format: "%.1f", headingDegrees)
+        ])
 
-        for _ in 0..<7 {
+        for iteration in 0..<7 {
             let scale = (low + high) / 2
             let far = offsetPoint(
                 from: request.start,
                 headingDegrees: headingDegrees,
                 distanceKm: baseHalfKm * scale
             )
-            guard let route = try? await provider.route(through: [request.start, far, request.start]) else {
+            let waypoints = [request.start, far, request.start]
+            record(.routing, "routing_attempt", request: request, fields: [
+                "mode": "out_and_back",
+                "heading": String(format: "%.1f", headingDegrees),
+                "iteration": String(iteration),
+                "scale": String(format: "%.4f", scale),
+                "waypoint_count": String(waypoints.count)
+            ])
+            let route: [GeoPoint]
+            do {
+                route = try await provider.route(through: waypoints)
+            } catch {
+                record(.routing, "routing_failed", request: request, fields: [
+                    "mode": "out_and_back",
+                    "heading": String(format: "%.1f", headingDegrees),
+                    "iteration": String(iteration),
+                    "error": DiagnosticErrorCode.routing(error)
+                ])
                 break
             }
             let length = polylineLengthMeters(route)
             let error = abs(length - request.targetDistanceMeters)
-            if error < bestError, error <= max(
-                request.toleranceMeters * 2,
-                min(100, request.targetDistanceMeters * 0.02)
-            ) {
+            record(.distance, "distance_check", request: request, fields: [
+                "mode": "out_and_back",
+                "heading": String(format: "%.1f", headingDegrees),
+                "iteration": String(iteration),
+                "length_m": String(format: "%.2f", length),
+                "target_m": String(format: "%.2f", request.targetDistanceMeters),
+                "error_m": String(format: "%.2f", error),
+                "acceptable_error_m": String(format: "%.2f", allowedError)
+            ])
+            if error < bestError, error <= allowedError {
                 best = route
                 bestError = error
             }
-            if error <= request.toleranceMeters { return route }
+            if error <= request.toleranceMeters {
+                record(.generation, "out_and_back_succeeded", request: request, fields: [
+                    "heading": String(format: "%.1f", headingDegrees),
+                    "length_m": String(format: "%.2f", length)
+                ])
+                return route
+            }
             if length < request.targetDistanceMeters { low = scale } else { high = scale }
             if high - low < 0.01 { break }
         }
+        record(.generation, "out_and_back_finished", request: request, fields: [
+            "heading": String(format: "%.1f", headingDegrees),
+            "accepted": best != nil ? "true" : "false",
+            "best_error_m": bestError == Double.greatestFiniteMagnitude
+                ? "none" : String(format: "%.2f", bestError)
+        ])
         return best
     }
 
@@ -135,23 +305,30 @@ struct RouteGenerator: Sendable {
     /// drei parallel laufende Richtungen; weitere Richtungen werden nur
     /// nachgefordert, wenn die Auswahl nicht ausreicht.
     func generateCandidates(for request: RouteRequest, headings: [Double]? = nil) async -> [[GeoPoint]] {
+        let requestedHeadings = headings ?? (request.routeKind == .loopNoTurnaround
+            ? [0.0, 120, 240] : [30.0, 150, 270])
+        record(.generation, "candidate_batch_started", request: request, fields: [
+            "route_kind": request.routeKind.rawValue,
+            "headings": String(requestedHeadings.count)
+        ])
+        var out: [[GeoPoint]] = []
         switch request.routeKind {
         case .loopNoTurnaround:
-            let requestedHeadings = headings ?? [0.0, 120, 240]
-            var out: [[GeoPoint]] = []
             for chunk in requestedHeadings.chunked(into: 3) {
                 out.append(contentsOf: await generateLoopBatch(for: request, headings: chunk))
             }
-            return out
         case .simpleOutAndBack:
-            var out: [[GeoPoint]] = []
-            for heading in headings ?? [30.0, 150, 270] {
+            for heading in requestedHeadings {
                 if let route = await generateOutAndBack(for: request, headingDegrees: heading) {
                     out.append(route)
                 }
             }
-            return out
         }
+        record(.generation, "candidate_batch_finished", request: request, fields: [
+            "route_kind": request.routeKind.rawValue,
+            "candidates": String(out.count)
+        ])
+        return out
     }
 
     /// Drei Richtungen gleichzeitig statt sequenziell. Das ist der wichtigste

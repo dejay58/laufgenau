@@ -8,20 +8,55 @@ import Foundation
 struct RouteScorer: Sendable {
     var provider: RoutingProvider
     var traceScorer = TraceAttributeScorer()
+    var diagnostics: RouteDiagnostics? = nil
+
+    private func record(
+        _ category: DiagnosticCategory,
+        _ event: String,
+        request: RouteRequest,
+        fields: [String: String] = [:]
+    ) {
+        diagnostics?.record(category, event, fields: fields)
+    }
 
     func score(polyline: [GeoPoint], for request: RouteRequest) async -> RouteCandidate {
+        let distance = polylineLengthMeters(polyline)
+        record(.scoring, "score_started", request: request, fields: [
+            "point_count": String(polyline.count),
+            "distance_m": String(format: "%.2f", distance)
+        ])
         async let heightsTask = provider.elevations(along: polyline)
         async let traceTask = traceScorer.shares(along: polyline)
-        let heights = (try? await heightsTask) ?? []
+
+        var heights: [Double] = []
+        do {
+            heights = try await heightsTask
+            record(.elevation, "elevation_received", request: request, fields: [
+                "sample_count": String(heights.count)
+            ])
+        } catch {
+            record(.elevation, "elevation_failed", request: request, fields: [
+                "error": DiagnosticErrorCode.routing(error)
+            ])
+        }
+
+        var trace: (surface: [String: Double], busy: Double)?
+        do {
+            trace = try await traceTask
+        } catch {
+            record(.scoring, "trace_failed", request: request, fields: [
+                "error": DiagnosticErrorCode.routing(error)
+            ])
+        }
+
         // -1 bedeutet „Höhen unbekannt“, nicht „flach“. Dadurch kann die
         // Oberfläche das strikte Höhenbudget nicht durch 0 m umgehen.
         let stats = heights.isEmpty
             ? (gain: -1.0, range: -1.0)
             : ElevationStats.gainAndRange(heights: heights)
-        let trace = try? await traceTask
-        return RouteCandidate(
+        let candidate = RouteCandidate(
             polyline: polyline,
-            distanceMeters: polylineLengthMeters(polyline),
+            distanceMeters: distance,
             elevationGainMeters: stats.gain,
             elevationRangeMeters: stats.range,
             surfaceShares: trace?.surface,
@@ -30,6 +65,33 @@ struct RouteScorer: Sendable {
             routeKind: request.routeKind,
             loopAnalysis: LoopAnalyzer.analyze(polyline: polyline)
         )
+
+        if heights.isEmpty {
+            record(.elevation, "elevation_missing", request: request, fields: [
+                "reason": "no_height_samples",
+                "max_gain_m": String(format: "%.2f", request.maxElevationGainMeters),
+                "max_range_m": String(format: "%.2f", request.maxElevationRangeMeters)
+            ])
+        } else {
+            let gainTooHigh = stats.gain > request.maxElevationGainMeters
+            let rangeTooHigh = stats.range > request.maxElevationRangeMeters
+            let overBudget = gainTooHigh || rangeTooHigh
+            record(.elevation, overBudget ? "elevation_budget_rejected" : "elevation_accepted", request: request, fields: [
+                "gain_m": String(format: "%.2f", stats.gain),
+                "range_m": String(format: "%.2f", stats.range),
+                "max_gain_m": String(format: "%.2f", request.maxElevationGainMeters),
+                "max_range_m": String(format: "%.2f", request.maxElevationRangeMeters),
+                "gain_over_budget": gainTooHigh ? "true" : "false",
+                "range_over_budget": rangeTooHigh ? "true" : "false"
+            ])
+        }
+        record(.scoring, "score_finished", request: request, fields: [
+            "distance_m": String(format: "%.2f", candidate.distanceMeters),
+            "has_elevation_data": candidate.hasElevationData ? "true" : "false",
+            "has_turnaround": candidate.hasTurnaround ? "true" : "false",
+            "simple_loop": candidate.loopAnalysis.isSimpleLoop ? "true" : "false"
+        ])
+        return candidate
     }
 
     /// Sortiert Kandidaten: (0) bei "Echte Runde" echte einfache Schleife

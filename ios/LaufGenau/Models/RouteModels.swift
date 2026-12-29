@@ -56,6 +56,8 @@ struct RouteRequest: Sendable {
     var trafficAvoidance: Double              // 0 = egal, 1 = viel befahrene Straßen stark meiden (weich)
     var toleranceFraction: Double = 0.005     // ±0,5 % um die Zieldistanz
     var routeKind: RouteKind = .loopNoTurnaround
+    /// Korrelations-ID für die Diagnose; enthält keine geographischen Daten.
+    var diagnosticID: String
     /// Zulässiger Abstand zwischen erstem und letztem Punkt bei einer Runde.
     /// 0 bedeutet: zurück zum Start; 300 erlaubt z. B. ein Ende 300 m davor.
     var loopEndToleranceMeters: Double = 0
@@ -74,7 +76,8 @@ struct RouteRequest: Sendable {
         trafficAvoidance: Double,
         toleranceFraction: Double = 0.005,
         routeKind: RouteKind = .loopNoTurnaround,
-        loopEndToleranceMeters: Double = 0
+        loopEndToleranceMeters: Double = 0,
+        diagnosticID: String = UUID().uuidString
     ) {
         self.start = start
         self.targetDistanceMeters = targetDistanceMeters
@@ -84,6 +87,7 @@ struct RouteRequest: Sendable {
         self.trafficAvoidance = trafficAvoidance
         self.toleranceFraction = toleranceFraction
         self.routeKind = routeKind
+        self.diagnosticID = diagnosticID
         self.loopEndToleranceMeters = loopEndToleranceMeters
     }
 }

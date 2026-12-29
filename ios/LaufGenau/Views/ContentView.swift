@@ -1,4 +1,5 @@
 import CoreLocation
+import Foundation
 import SwiftUI
 
 /// Hauptbildschirm: Standort (bei jedem App-Start und vor jeder
@@ -9,7 +10,13 @@ struct ContentView: View {
     @StateObject private var locationManager = LocationManager()
     @StateObject private var savedStore = SavedRoutesStore.shared
     @StateObject private var settingsStore = AppSettingsStore.shared
+    @StateObject private var diagnosticSettings = DiagnosticSettingsStore.shared
     @State private var isGenerating = false
+    @State private var isUploadingLogs = false
+    @State private var showingDiagnosticSettings = false
+    @State private var uploadStatus = ""
+    @State private var automaticUploadTimer: Timer?
+    @State private var lastDiagnosticSummary = ""
     @State private var isLocating = false
     @State private var results: [RouteCandidate] = []
     @State private var lastRequest: RouteRequest?
@@ -188,6 +195,32 @@ struct ContentView: View {
                         results.remove(atOffsets: offsets)
                     }
                 }
+                Section("Diagnose & Logs") {
+                    if !lastDiagnosticSummary.isEmpty {
+                        Text(lastDiagnosticSummary)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Button("FTP-Einstellungen") {
+                            showingDiagnosticSettings = true
+                        }
+                        Button(isUploadingLogs ? "Upload läuft …" : "Logs jetzt hochladen") {
+                            Task { @MainActor in
+                                await uploadLogs(reason: "manual")
+                            }
+                        }
+                        .disabled(isUploadingLogs)
+                    }
+                    if !uploadStatus.isEmpty {
+                        Text(uploadStatus)
+                            .font(.footnote)
+                            .foregroundStyle(isUploadingLogs ? .secondary : .accentColor)
+                    }
+                    Text("Lokale JSONL-Logs ohne Koordinaten oder Zugangsdaten. Automatischer Upload: \(diagnosticSettings.automaticUpload ? "alle \(diagnosticSettings.intervalMinutes) Min." : "aus").")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if !savedStore.routes.isEmpty {
                     Section("Favoriten (offline)") {
                         ForEach(savedStore.routes) { saved in
@@ -228,7 +261,13 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("RunningMaps")
-            .onAppear { acquireAtStartIfNeeded() }
+            .onAppear {
+                acquireAtStartIfNeeded()
+                scheduleAutomaticUpload()
+            }
+            .onDisappear {
+                automaticUploadTimer?.invalidate()
+            }
             .sheet(isPresented: $showingStartPicker) {
                 StartPickerView(initialCenter: displayStart ?? wienFallback) { picked in
                     startPoint = picked
@@ -237,6 +276,13 @@ struct ContentView: View {
                         generateAfterPick = false
                         Task { @MainActor in await performGeneration(start: picked) }
                     }
+                }
+            }
+            .sheet(isPresented: $showingDiagnosticSettings) {
+                DiagnosticSettingsView(store: diagnosticSettings) {
+                    showingDiagnosticSettings = false
+                    scheduleAutomaticUpload()
+                    uploadStatus = "FTP-Einstellungen gespeichert."
                 }
             }
         }
@@ -345,15 +391,26 @@ struct ContentView: View {
             loopEndToleranceMeters: settingsStore.loopEndToleranceMeters
         )
         lastRequest = request
-        let generator = RouteGenerator(provider: provider)
-        let scorer = RouteScorer(provider: provider)
+        let diagnostics = RouteDiagnostics(requestID: request.diagnosticID)
+        diagnostics.record(.generation, "generation_started", fields: [
+            "route_kind": request.routeKind.rawValue,
+            "target_m": String(format: "%.2f", request.targetDistanceMeters),
+            "tolerance_m": String(format: "%.2f", request.toleranceMeters),
+            "max_gain_m": String(format: "%.2f", request.maxElevationGainMeters),
+            "max_range_m": String(format: "%.2f", request.maxElevationRangeMeters),
+            "end_gap_limit_m": String(format: "%.2f", request.loopEndToleranceMeters)
+        ])
+        var generator = RouteGenerator(provider: provider)
+        generator.diagnostics = diagnostics
+        var scorer = RouteScorer(provider: provider)
+        scorer.diagnostics = diagnostics
 
         // Zuerst nur die drei distanzmäßig besten, geometrisch gültigen
         // Kandidaten vollständig bewerten. So entfallen viele DEM- und
         // Trace-Attribute-Aufrufe für offensichtlich ungeeignete Routen.
         let initialLoops = await generator.generateCandidates(for: request)
-        var candidates = await scoreLoops(initialLoops, for: request, with: scorer)
-        var ranked = validCandidates(scorer.ranked(candidates, for: request), for: request)
+        var candidates = await scoreLoops(initialLoops, for: request, with: scorer, diagnostics: diagnostics)
+        var ranked = validCandidates(scorer.ranked(candidates, for: request), for: request, diagnostics: diagnostics)
 
         let elevationOK: (RouteCandidate) -> Bool = {
             $0.hasElevationData
@@ -370,30 +427,73 @@ struct ContentView: View {
             for extraHeadings in [[60.0, 180, 300], [30.0, 210, 330]] {
                 if ranked.count >= 3 && ranked.contains(where: elevationOK) { break }
                 let extraLoops = await generator.generateCandidates(for: request, headings: extraHeadings)
-                candidates.append(contentsOf: await scoreLoops(extraLoops, for: request, with: scorer))
-                ranked = validCandidates(scorer.ranked(candidates, for: request), for: request)
+                candidates.append(contentsOf: await scoreLoops(extraLoops, for: request, with: scorer, diagnostics: diagnostics))
+                ranked = validCandidates(scorer.ranked(candidates, for: request), for: request, diagnostics: diagnostics)
             }
         } else if needsMore {
             let extraLoops = await generator.generateCandidates(for: request, headings: [90, 210, 330])
-            candidates.append(contentsOf: await scoreLoops(extraLoops, for: request, with: scorer))
-            ranked = validCandidates(scorer.ranked(candidates, for: request), for: request)
+            candidates.append(contentsOf: await scoreLoops(extraLoops, for: request, with: scorer, diagnostics: diagnostics))
+            ranked = validCandidates(scorer.ranked(candidates, for: request), for: request, diagnostics: diagnostics)
+        }
+        // Die finale Filterung wird separat protokolliert. So ist erkennbar,
+        // ob ein Kandidat bereits im Generator oder erst hier verworfen wird.
+        for candidate in ranked {
+            let distanceError = abs(candidate.distanceMeters - request.targetDistanceMeters)
+            if distanceError > request.toleranceMeters {
+                diagnostics.record(.distance, "final_distance_outside_tolerance", fields: [
+                    "length_m": String(format: "%.2f", candidate.distanceMeters),
+                    "target_m": String(format: "%.2f", request.targetDistanceMeters),
+                    "error_m": String(format: "%.2f", distanceError),
+                    "tolerance_m": String(format: "%.2f", request.toleranceMeters)
+                ])
+            }
+            if !candidate.hasElevationData {
+                diagnostics.record(.elevation, "final_elevation_missing", fields: [
+                    "reason": "height_data_unavailable"
+                ])
+            } else if candidate.elevationGainMeters > request.maxElevationGainMeters
+                        || candidate.elevationRangeMeters > request.maxElevationRangeMeters {
+                diagnostics.record(.elevation, "final_elevation_over_budget", fields: [
+                    "gain_m": String(format: "%.2f", candidate.elevationGainMeters),
+                    "range_m": String(format: "%.2f", candidate.elevationRangeMeters),
+                    "max_gain_m": String(format: "%.2f", request.maxElevationGainMeters),
+                    "max_range_m": String(format: "%.2f", request.maxElevationRangeMeters)
+                ])
+            }
         }
         // Über dem Budget oder ohne Höhen Daten wird nicht als passende
         // Route angezeigt. Die Suche versucht vorher weitere Richtungen.
         results = Array(ranked.filter(elevationOK).prefix(3))
         generationFailed = results.isEmpty
+        let summary = makeDiagnosticSummary(diagnostics, resultCount: results.count)
+        lastDiagnosticSummary = summary
+        diagnostics.record(.generation, "generation_finished", fields: [
+            "results": String(results.count),
+            "failed": generationFailed ? "true" : "false",
+            "summary": summary
+        ])
+        if diagnosticSettings.automaticUpload {
+            Task { @MainActor in
+                await uploadLogs(reason: "generation", requestID: request.diagnosticID)
+            }
+        }
     }
 
     /// Bewertet höchstens drei Kandidaten, sortiert nach Distanzfehler.
     private func scoreLoops(
         _ loops: [[GeoPoint]],
         for request: RouteRequest,
-        with scorer: RouteScorer
+        with scorer: RouteScorer,
+        diagnostics: RouteDiagnostics? = nil
     ) async -> [RouteCandidate] {
         let selected = Array(loops.sorted {
             abs(polylineLengthMeters($0) - request.targetDistanceMeters)
                 < abs(polylineLengthMeters($1) - request.targetDistanceMeters)
         }.prefix(3))
+        diagnostics?.record(.scoring, "score_batch_selected", fields: [
+            "generated": String(loops.count),
+            "selected": String(selected.count)
+        ])
         switch selected.count {
         case 0:
             return []
@@ -413,8 +513,93 @@ struct ContentView: View {
 
     /// Bei „Echte Runde“ werden ungültige Kandidaten vollständig entfernt,
     /// nicht nur weiter unten in der Liste sortiert.
-    private func validCandidates(_ candidates: [RouteCandidate], for request: RouteRequest) -> [RouteCandidate] {
+    private func validCandidates(
+        _ candidates: [RouteCandidate],
+        for request: RouteRequest,
+        diagnostics: RouteDiagnostics? = nil
+    ) -> [RouteCandidate] {
         guard request.routeKind == .loopNoTurnaround else { return candidates }
-        return candidates.filter { $0.isValidLoop(for: request) }
+        return candidates.filter { candidate in
+            let valid = candidate.isValidLoop(for: request)
+            if !valid {
+                var fields: [String: String] = [
+                    "turnaround": candidate.hasTurnaround ? "true" : "false",
+                    "simple_loop": candidate.loopAnalysis.isSimpleLoop ? "true" : "false",
+                    "repeated_edges": String(candidate.loopAnalysis.repeatedEdgeCount),
+                    "revisited_cells": String(candidate.loopAnalysis.revisitedCellCount),
+                    "self_intersections": String(candidate.loopAnalysis.selfIntersectionCount)
+                ]
+                if let first = candidate.polyline.first, let last = candidate.polyline.last {
+                    fields["end_gap_m"] = String(format: "%.2f", haversineMeters(first, last))
+                    fields["end_gap_limit_m"] = String(format: "%.2f", request.effectiveLoopEndToleranceMeters)
+                }
+                diagnostics?.record(.geometry, "final_geometry_rejected", fields: fields)
+            }
+            return valid
+        }
+    }
+
+    private func makeDiagnosticSummary(_ diagnostics: RouteDiagnostics, resultCount: Int) -> String {
+        let routingAttempts = diagnostics.value("routing_attempt")
+        let routingFailures = diagnostics.value("routing_failed")
+        let geometryCount = diagnostics.value("geometry_rejected")
+            + diagnostics.value("final_geometry_rejected")
+        let distanceCount = diagnostics.value("distance_rejected")
+            + diagnostics.value("final_distance_outside_tolerance")
+        let missingElevation = diagnostics.value("elevation_missing")
+            + diagnostics.value("final_elevation_missing")
+        let excessElevation = diagnostics.value("elevation_budget_rejected")
+            + diagnostics.value("final_elevation_over_budget")
+        return String(
+            format: "Routing %d Calls / %d Fehler · Geometrie %d · Distanz %d · Höhe fehlend %d / über Budget %d · %d Ergebnisse",
+            routingAttempts, routingFailures, geometryCount, distanceCount,
+            missingElevation, excessElevation, resultCount
+        )
+    }
+
+    // MARK: - Diagnose-Upload
+
+    private func scheduleAutomaticUpload() {
+        automaticUploadTimer?.invalidate()
+        automaticUploadTimer = nil
+        guard diagnosticSettings.automaticUpload, diagnosticSettings.isConfigured else { return }
+        let interval = TimeInterval(diagnosticSettings.intervalMinutes * 60)
+        automaticUploadTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+            Task { @MainActor in
+                await uploadLogs(reason: "automatic")
+            }
+        }
+    }
+
+    @MainActor
+    private func uploadLogs(reason: String, requestID: String? = nil) async {
+        guard !isUploadingLogs else { return }
+        guard reason == "manual" || diagnosticSettings.automaticUpload else { return }
+        let snapshot = diagnosticSettings.snapshot()
+        guard diagnosticSettings.isConfigured else {
+            if reason == "manual" {
+                uploadStatus = "Bitte zuerst Host, Benutzername und Passwort in den FTP-Einstellungen eintragen."
+            }
+            return
+        }
+
+        isUploadingLogs = true
+        uploadStatus = "Logs werden hochgeladen …"
+        defer { isUploadingLogs = false }
+        do {
+            let remotePath = try await FTPLogUploader().upload(
+                settings: snapshot,
+                requestID: requestID ?? lastRequest?.diagnosticID
+            )
+            uploadStatus = "Upload erfolgreich: \(remotePath)"
+        } catch let error as FTPLogUploadError {
+            uploadStatus = error.localizedDescription
+        } catch {
+            let message = DiagnosticErrorCode.uploadMessage(
+                error,
+                redacting: [snapshot.password, snapshot.username]
+            )
+            uploadStatus = "Upload fehlgeschlagen: \(message)"
+        }
     }
 }

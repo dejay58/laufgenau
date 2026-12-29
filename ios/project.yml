@@ -10,6 +10,9 @@ packages:
   MapLibre:
     url: https://github.com/maplibre/maplibre-gl-native-distribution
     from: 6.0.0
+  FTPClientSwift:
+    url: https://github.com/fmalekpour/FTPClientSwift
+    exactVersion: 1.0.3
 targets:
   LaufGenau:
     type: application
@@ -18,6 +21,8 @@ targets:
       - path: LaufGenau
     dependencies:
       - package: MapLibre
+      - package: FTPClientSwift
+        product: FTPClientSwift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.laufgenau.app
