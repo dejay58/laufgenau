@@ -59,9 +59,11 @@ jobs:
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: XcodeGen installieren + Projekt generieren
+      - name: XcodeGen installieren
+        run: scripts/install-xcodegen.sh
+      - name: Projekt generieren
         run: |
-          brew install --quiet xcodegen || brew install xcodegen
+          export PATH="${RUNNER_TEMP}/runningmaps-xcodegen/xcodegen/bin:$PATH"
           cd ios && xcodegen generate
       - name: Archiv bauen + zu TestFlight hochladen
         run: |

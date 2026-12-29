@@ -9,11 +9,13 @@ runs:
         xcode-version: latest-stable
     - name: XcodeGen installieren
       shell: bash
-      run: brew install xcodegen
+      run: scripts/install-xcodegen.sh
     - name: Projekt generieren
       shell: bash
       working-directory: ios
-      run: xcodegen generate
+      run: |
+        export PATH="${RUNNER_TEMP}/runningmaps-xcodegen/xcodegen/bin:$PATH"
+        xcodegen generate
     - name: App kompilieren (ohne Signierung)
       shell: bash
       run: |
