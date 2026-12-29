@@ -235,4 +235,56 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertEqual(payload.turns, [5, 2])         // Punkt 5, rechts
         XCTAssertEqual(payload.totalMeters, 450)
     }
+
+    func testLoopAnalyzerAllowsConfiguredEndGap() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let corners = [
+            (0.0, 0.0), (100.0, 0.0), (100.0, 100.0),
+            (0.0, 100.0), (0.0, 50.0)
+        ]
+        var points: [GeoPoint] = []
+        for side in 0..<(corners.count - 1) {
+            let (x1, y1) = corners[side]
+            let (x2, y2) = corners[side + 1]
+            for step in 0..<5 {
+                let t = Double(step) / 5
+                points.append(offset(origin, eastMeters: x1 + (x2 - x1) * t,
+                                     northMeters: y1 + (y2 - y1) * t))
+            }
+        }
+        points.append(offset(origin, eastMeters: 0, northMeters: 50))
+        let analysis = LoopAnalyzer.analyze(polyline: points)
+        XCTAssertTrue(analysis.isSimpleLoop)
+        XCTAssertEqual(analysis.startEndGapMeters, 50, accuracy: 5)
+
+        var request = RouteRequest(
+            start: origin, targetDistanceMeters: 400,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0,
+            routeKind: .loopNoTurnaround, loopEndToleranceMeters: 100
+        )
+        let candidate = RouteCandidate(
+            polyline: points, distanceMeters: 350,
+            elevationGainMeters: 0, elevationRangeMeters: 0,
+            surfaceShares: nil, busyRoadShare: nil, maneuvers: [],
+            routeKind: .loopNoTurnaround, loopAnalysis: analysis
+        )
+        XCTAssertTrue(candidate.isValidLoop(for: request))
+        request.loopEndToleranceMeters = 0
+        XCTAssertFalse(candidate.isValidLoop(for: request))
+    }
+
+    func testLoopAnalyzerStillRejectsOutAndBack() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var points: [GeoPoint] = []
+        for step in 0...10 {
+            points.append(offset(origin, eastMeters: Double(step) * 50, northMeters: 0))
+        }
+        for step in (0...9).reversed() {
+            points.append(offset(origin, eastMeters: Double(step) * 50, northMeters: 0))
+        }
+        let analysis = LoopAnalyzer.analyze(polyline: points)
+        XCTAssertFalse(analysis.isSimpleLoop)
+        XCTAssertGreaterThan(analysis.repeatedEdgeCount, 0)
+    }
 }

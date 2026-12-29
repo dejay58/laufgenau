@@ -5,14 +5,20 @@ import Foundation
 /// TraceAttributeScorer) echte Surface-/Verkehrsanteile aus OSM.
 /// Schlägt ein Teile-Service fehl, bleibt der Anteil ehrlich nil.
 /// Ranking (PROTOTYP_M0 #3): Budget-Erfüllung (Höhe) VOR Distanzfehler.
-struct RouteScorer {
+struct RouteScorer: Sendable {
     var provider: RoutingProvider
     var traceScorer = TraceAttributeScorer()
 
     func score(polyline: [GeoPoint], for request: RouteRequest) async -> RouteCandidate {
-        let heights = (try? await provider.elevations(along: polyline)) ?? []
-        let stats = ElevationStats.gainAndRange(heights: heights)
-        let trace = try? await traceScorer.shares(along: polyline)
+        async let heightsTask = provider.elevations(along: polyline)
+        async let traceTask = traceScorer.shares(along: polyline)
+        let heights = (try? await heightsTask) ?? []
+        // -1 bedeutet „Höhen unbekannt“, nicht „flach“. Dadurch kann die
+        // Oberfläche das strikte Höhenbudget nicht durch 0 m umgehen.
+        let stats = heights.isEmpty
+            ? (gain: -1.0, range: -1.0)
+            : ElevationStats.gainAndRange(heights: heights)
+        let trace = try? await traceTask
         return RouteCandidate(
             polyline: polyline,
             distanceMeters: polylineLengthMeters(polyline),
@@ -39,9 +45,11 @@ struct RouteScorer {
                     return !a.hasTurnaround
                 }
             }
-            let aOK = a.elevationGainMeters <= request.maxElevationGainMeters
+            let aOK = a.hasElevationData
+                && a.elevationGainMeters <= request.maxElevationGainMeters
                 && a.elevationRangeMeters <= request.maxElevationRangeMeters
-            let bOK = b.elevationGainMeters <= request.maxElevationGainMeters
+            let bOK = b.hasElevationData
+                && b.elevationGainMeters <= request.maxElevationGainMeters
                 && b.elevationRangeMeters <= request.maxElevationRangeMeters
             if aOK != bOK { return aOK }
             let aErr = abs(a.distanceMeters - request.targetDistanceMeters)

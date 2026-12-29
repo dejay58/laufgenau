@@ -4,16 +4,14 @@ import MapLibre
 import SwiftUI
 import UIKit
 
-/// Native MapLibre-Karte (OpenFreeMap-Liberty-Style = OSM-Vektorkacheln,
-/// keine API-Key-Kosten). Zeigt die Routenlinie (weißer Casing + blau),
-/// Start-/Wegpunkt-Pins und optional die Live-Position beim Laufen.
-///
-/// Editor-Gesten: Tippen und Long-Press werden über den Coordinator an
-/// SwiftUI gemeldet; welcher Modus zählt, steuert `gestureMode`.
-/// - `.tap`:           Tippen setzt einen Wegpunkt (Detailansicht, Modus "Setzen")
-/// - `.longPress`:     Long-Press zieht den nächsten Wegpunkt (Modus "Ziehen")
-/// - `.none`:          nur Ansehen (Karten-Vorschau / Laufbildschirm)
-struct LaufMapView: UIViewRepresentable {
+enum LaufMapGestureMode {
+    case none, tap, longPress
+}
+
+/// Karte mit einem direkten Umschalter zwischen normaler Karte und
+/// Satelliten-Hybridansicht. Der zuletzt gewählte Stil wird im
+/// AppSettingsStore gespeichert und ist nach dem nächsten App-Start da.
+struct LaufMapView: View {
     var polyline: [GeoPoint]
     var waypoints: [GeoPoint] = []
     var userLocation: GeoPoint?
@@ -21,21 +19,88 @@ struct LaufMapView: UIViewRepresentable {
     /// auf diesen Punkt zentrieren. Bei leerer Polyline wird stattdessen
     /// userLocation verwendet.
     var centerPoint: GeoPoint?
-    var gestureMode: GestureMode = .none
+    var gestureMode: LaufMapGestureMode = .none
     var onTap: ((GeoPoint) -> Void)?
     var onLongPress: ((GeoPoint, UIGestureRecognizer.State) -> Void)?
 
-    enum GestureMode {
-        case none, tap, longPress
+    @ObservedObject private var settingsStore = AppSettingsStore.shared
+
+    init(
+        polyline: [GeoPoint],
+        waypoints: [GeoPoint] = [],
+        userLocation: GeoPoint? = nil,
+        centerPoint: GeoPoint? = nil,
+        gestureMode: LaufMapGestureMode = .none,
+        onTap: ((GeoPoint) -> Void)? = nil,
+        onLongPress: ((GeoPoint, UIGestureRecognizer.State) -> Void)? = nil
+    ) {
+        self.polyline = polyline
+        self.waypoints = waypoints
+        self.userLocation = userLocation
+        self.centerPoint = centerPoint
+        self.gestureMode = gestureMode
+        self.onTap = onTap
+        self.onLongPress = onLongPress
+        _settingsStore = ObservedObject(wrappedValue: AppSettingsStore.shared)
     }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            MapCanvas(
+                polyline: polyline,
+                waypoints: waypoints,
+                userLocation: userLocation,
+                centerPoint: centerPoint,
+                gestureMode: gestureMode,
+                mapStyle: settingsStore.mapStyle,
+                onTap: onTap,
+                onLongPress: onLongPress
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Button {
+                settingsStore.mapStyle = settingsStore.mapStyle == .standard
+                    ? .satelliteHybrid
+                    : .standard
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: settingsStore.mapStyle == .standard
+                          ? MapStyle.satelliteHybrid.iconName
+                          : MapStyle.standard.iconName)
+                    Text(settingsStore.mapStyle == .standard ? "Satellit" : "Karte")
+                }
+                .font(.caption)
+                .padding(7)
+                .background(.regularMaterial)
+                .clipShape(Capsule())
+            }
+            .padding(8)
+            .accessibilityLabel(settingsStore.mapStyle == .standard
+                                ? "Zu Satellitenansicht wechseln"
+                                : "Zu normaler Kartenansicht wechseln")
+        }
+    }
+}
+
+/// Reine MapLibre-Darstellung. Der SwiftUI-Wrapper oben kümmert sich um
+/// den Stil-Schalter; diese Representable bleibt für Editor-Gesten da.
+struct MapCanvas: UIViewRepresentable {
+    var polyline: [GeoPoint]
+    var waypoints: [GeoPoint] = []
+    var userLocation: GeoPoint?
+    var centerPoint: GeoPoint?
+    var gestureMode: LaufMapGestureMode = .none
+    var mapStyle: MapStyle = .standard
+    var onTap: ((GeoPoint) -> Void)?
+    var onLongPress: ((GeoPoint, UIGestureRecognizer.State) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
 
     func makeUIView(context: Context) -> MLNMapView {
-        let styleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")!
-        let mapView = MLNMapView(frame: .zero, styleURL: styleURL)
+        context.coordinator.currentStyle = mapStyle
+        let mapView = MLNMapView(frame: .zero, styleURL: mapStyle.styleURL)
         mapView.delegate = context.coordinator
         mapView.logoView.isHidden = true
 
@@ -51,17 +116,21 @@ struct LaufMapView: UIViewRepresentable {
         )
         press.minimumPressDuration = 0.45
         mapView.addGestureRecognizer(press)
-
         return mapView
     }
 
     func updateUIView(_ mapView: MLNMapView, context: Context) {
         context.coordinator.parent = self
+        if context.coordinator.currentStyle != mapStyle {
+            context.coordinator.currentStyle = mapStyle
+            mapView.styleURL = mapStyle.styleURL
+        }
         context.coordinator.sync(mapView)
     }
 
     final class Coordinator: NSObject, MLNMapViewDelegate {
-        var parent: LaufMapView
+        var parent: MapCanvas
+        var currentStyle: MapStyle?
         private var startAnnotation: MLNPointAnnotation?
         private var userAnnotation: MLNPointAnnotation?
         private var waypointAnnotations: [MLNPointAnnotation] = []
@@ -71,7 +140,7 @@ struct LaufMapView: UIViewRepresentable {
         private let casingLayerID = "laufgenau-route-casing"
         private let lineLayerID = "laufgenau-route-line"
 
-        init(parent: LaufMapView) {
+        init(parent: MapCanvas) {
             self.parent = parent
         }
 
@@ -99,7 +168,7 @@ struct LaufMapView: UIViewRepresentable {
             )
         }
 
-        // MARK: - MLNMapViewDelegate (beide Varianten; je nach SDK-Version greift eine)
+        // MARK: - MLNMapViewDelegate
 
         func mapViewDidFinishLoadingMap(_ mapView: MLNMapView) {
             sync(mapView)
@@ -149,7 +218,7 @@ struct LaufMapView: UIViewRepresentable {
         }
 
         private func syncAnnotations(_ mapView: MLNMapView) {
-            // Start (= Ziel, Rundkurs)
+            // Start (= Ziel bei exakt geschlossener Runde)
             if let start = parent.polyline.first {
                 if let existing = startAnnotation {
                     existing.coordinate = CLLocationCoordinate2D(
@@ -160,7 +229,7 @@ struct LaufMapView: UIViewRepresentable {
                     annotation.coordinate = CLLocationCoordinate2D(
                         latitude: start.latitude, longitude: start.longitude
                     )
-                    annotation.title = "Start / Ziel"
+                    annotation.title = "Start"
                     mapView.addAnnotation(annotation)
                     startAnnotation = annotation
                 }
@@ -204,8 +273,6 @@ struct LaufMapView: UIViewRepresentable {
         /// Kamera nur neu ausrichten, wenn sich die Route selbst ändert
         /// (nicht beim Ziehen von Wegpunkten oder bei jedem GPS-Fix).
         private func fitIfNeeded(_ mapView: MLNMapView) {
-            // Standort-Modus ohne Route: auf den Punkt zentrieren
-            // (Schlüssel grob gerundet, damit GPS-Jitter nicht ständig fittet).
             if parent.polyline.count < 2 {
                 guard let center = parent.centerPoint ?? parent.userLocation else { return }
                 let key = "center-\(Int((center.latitude * 1000).rounded()))"

@@ -1,13 +1,13 @@
 import Foundation
 
 /// Ein geographischer Punkt (WGS84).
-struct GeoPoint: Codable, Equatable {
+struct GeoPoint: Codable, Equatable, Sendable {
     var latitude: Double
     var longitude: Double
 }
 
 /// Oberflächen-Präferenz des Nutzers (Preset aus PLAN.md §3).
-enum SurfacePreset: String, CaseIterable, Codable {
+enum SurfacePreset: String, CaseIterable, Codable, Sendable {
     case pavedOnly          // nur befestigt (Asphalt/Pflaster)
     case gravelOnly         // nur Schotterweg (compacted/gravel)
     case unpavedPreferred   // unbefestigt/Waldweg bevorzugt
@@ -25,7 +25,7 @@ enum SurfacePreset: String, CaseIterable, Codable {
 
 /// Streckenart (Nutzerwahl): echte Runde ohne Wendepunkt — oder einfach
 /// die Zielstrecke, notfalls mit Wende (hin und zurück).
-enum RouteKind: String, CaseIterable {
+enum RouteKind: String, CaseIterable, Sendable {
     case loopNoTurnaround     // echte Runde: kein Kehren/Wenden unterwegs
     case simpleOutAndBack     // einfach Ziel-km, Wende erlaubt
 
@@ -39,7 +39,7 @@ enum RouteKind: String, CaseIterable {
     var detailDE: String {
         switch self {
         case .loopNoTurnaround:
-            return "Die Strecke führt im Kreis zurück zum Start — ohne Kehrtwendungen. Kandidaten mit Wendepunkt werden aussortiert."
+            return "Nur echte Rundkurse ohne Kehrtwendung und ohne wiederholte Straßen. Das Ende darf — je nach Einstellung — bis zu 1000 m vor dem Start liegen."
         case .simpleOutAndBack:
             return "Es zählt nur die Gesamt-Distanz: hin und zurück (mit Wende am Umkehrpunkt), zusammen exakt deine Ziel-Kilometer."
         }
@@ -47,7 +47,7 @@ enum RouteKind: String, CaseIterable {
 }
 
 /// Was der Nutzer möchte: Distanz + Höhengrenze + Präferenzen.
-struct RouteRequest {
+struct RouteRequest: Sendable {
     var start: GeoPoint
     var targetDistanceMeters: Double          // z. B. 5_000
     var maxElevationGainMeters: Double        // Gesamtanstieg, z. B. 50
@@ -56,13 +56,41 @@ struct RouteRequest {
     var trafficAvoidance: Double              // 0 = egal, 1 = viel befahrene Straßen stark meiden (weich)
     var toleranceFraction: Double = 0.005     // ±0,5 % um die Zieldistanz
     var routeKind: RouteKind = .loopNoTurnaround
+    /// Zulässiger Abstand zwischen erstem und letztem Punkt bei einer Runde.
+    /// 0 bedeutet: zurück zum Start; 300 erlaubt z. B. ein Ende 300 m davor.
+    var loopEndToleranceMeters: Double = 0
 
     var toleranceMeters: Double { targetDistanceMeters * toleranceFraction }
+    /// Kleine Routing-/GPS-Toleranz verhindert falsche Ablehnungen, wenn
+    /// OSRM denselben Start- und Zielpunkt minimal unterschiedlich snapt.
+    var effectiveLoopEndToleranceMeters: Double { max(loopEndToleranceMeters, 35) }
+
+    init(
+        start: GeoPoint,
+        targetDistanceMeters: Double,
+        maxElevationGainMeters: Double,
+        maxElevationRangeMeters: Double,
+        surface: SurfacePreset,
+        trafficAvoidance: Double,
+        toleranceFraction: Double = 0.005,
+        routeKind: RouteKind = .loopNoTurnaround,
+        loopEndToleranceMeters: Double = 0
+    ) {
+        self.start = start
+        self.targetDistanceMeters = targetDistanceMeters
+        self.maxElevationGainMeters = maxElevationGainMeters
+        self.maxElevationRangeMeters = maxElevationRangeMeters
+        self.surface = surface
+        self.trafficAvoidance = trafficAvoidance
+        self.toleranceFraction = toleranceFraction
+        self.routeKind = routeKind
+        self.loopEndToleranceMeters = loopEndToleranceMeters
+    }
 }
 
 /// Ein Abbiegehinweis entlang der Route (für Stimme + Uhr).
-struct Maneuver: Equatable {
-    enum Kind: Int {                           // Codes = COURSE_FORMAT.md
+struct Maneuver: Equatable, Sendable {
+    enum Kind: Int, Sendable {                           // Codes = COURSE_FORMAT.md
         case straight = 0, left = 1, right = 2, sharpLeft = 3, sharpRight = 4, uTurn = 5, finish = 6
     }
     var pointIndex: Int                        // Index in der (vereinfachten) Routen-Polyline
@@ -74,7 +102,7 @@ struct Maneuver: Equatable {
 /// Ergebnis einer erzeugten Rundstrecke mit allen Kennzahlen.
 /// Surface/Verkehr sind optional: nil = (noch) keine Datenquelle —
 /// die App zeigt dann ehrlich "unbekannt" statt zu schätzen (PROTOTYP_M0 #5).
-struct RouteCandidate {
+struct RouteCandidate: Sendable {
     var polyline: [GeoPoint]
     var distanceMeters: Double
     var elevationGainMeters: Double
@@ -89,5 +117,21 @@ struct RouteCandidate {
     /// Auswahl "Echte Runde (ohne Wenden)" ist das das Ausschlusskriterium.
     var hasTurnaround: Bool {
         maneuvers.contains { $0.kind == .uTurn }
+    }
+
+    /// `RouteScorer` setzt bei fehlendem DEM beide Werte auf -1. Negative
+    /// Werte sind daher nicht als „flach“ zu interpretieren.
+    var hasElevationData: Bool {
+        elevationGainMeters >= 0 && elevationRangeMeters >= 0
+    }
+
+    /// Strikte Prüfung für die Einstellung „Echte Runde“. Ein Kandidat mit
+    /// wiederholter Straße, Kehrtwendung oder zu großem Endabstand wird
+    /// nicht als Runde angezeigt.
+    func isValidLoop(for request: RouteRequest) -> Bool {
+        guard routeKind == .loopNoTurnaround else { return true }
+        guard !hasTurnaround, loopAnalysis.isSimpleLoop else { return false }
+        guard let first = polyline.first, let last = polyline.last else { return false }
+        return haversineMeters(first, last) <= request.effectiveLoopEndToleranceMeters
     }
 }

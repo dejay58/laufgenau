@@ -3,7 +3,7 @@ import Foundation
 /// Routing-Schnittstelle (async — echte APIs sind Netzwerk-Calls).
 /// Dahinter später austauschbar: OSRM-Fuß (public, Default in M2),
 /// Valhalla-Public, OpenRouteService, eigener Server (ADR-001).
-protocol RoutingProvider {
+protocol RoutingProvider: Sendable {
     /// Route durch die Wegpunkte (snap-to-path) → Straßen-Polyline.
     func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint]
 

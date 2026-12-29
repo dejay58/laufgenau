@@ -8,11 +8,7 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var locationManager = LocationManager()
     @StateObject private var savedStore = SavedRoutesStore.shared
-    @State private var targetKm: Double = 5.0
-    @State private var maxElevationMeters: Double = 50
-    @State private var surface: SurfacePreset = .unpavedPreferred
-    @State private var trafficAvoidance: Double = 0.7
-    @State private var routeKind: RouteKind = .loopNoTurnaround
+    @StateObject private var settingsStore = AppSettingsStore.shared
     @State private var isGenerating = false
     @State private var isLocating = false
     @State private var results: [RouteCandidate] = []
@@ -87,34 +83,45 @@ struct ContentView: View {
                     }
                 }
                 Section("Dein Lauf") {
-                    Stepper(value: $targetKm, in: 1...30, step: 0.5) {
-                        Text("Distanz: \(targetKm, specifier: "%.1f") km")
+                    Stepper(value: $settingsStore.targetKm, in: 1...30, step: 0.5) {
+                        Text("Distanz: \(settingsStore.targetKm, specifier: "%.1f") km")
                     }
-                    Picker("Streckenart", selection: $routeKind) {
+                    Picker("Streckenart", selection: $settingsStore.routeKind) {
                         ForEach(RouteKind.allCases, id: \.self) { kind in
                             Text(kind.titleDE).tag(kind)
                         }
                     }
-                    Text(routeKind.detailDE)
+                    Text(settingsStore.routeKind.detailDE)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Stepper(value: $maxElevationMeters, in: 0...300, step: 10) {
-                        Text("Max. Höhenunterschied: \(Int(maxElevationMeters)) m")
+                    Stepper(value: $settingsStore.maxElevationMeters, in: 0...300, step: 10) {
+                        Text("Max. Höhenunterschied: \(Int(settingsStore.maxElevationMeters)) m")
+                    }
+                    if settingsStore.routeKind == .loopNoTurnaround {
+                        Picker("Endabstand zum Start", selection: $settingsStore.loopEndToleranceMeters) {
+                            ForEach(0...10, id: \.self) { index in
+                                let meters = Double(index * 100)
+                                Text("\(Int(meters)) m").tag(meters)
+                            }
+                        }
+                        Text("0 m = zurück zum Start. Bei einem größeren Wert darf die Runde bis zu diesem Abstand vor dem Start enden.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Section("Untergrund") {
-                    Picker("Oberfläche", selection: $surface) {
+                    Picker("Oberfläche", selection: $settingsStore.surface) {
                         ForEach(SurfacePreset.allCases, id: \.self) { preset in
                             Text(preset.titleDE).tag(preset)
                         }
                     }
-                    Text("Auswahl wirkt ab M2-Scoring (Surface-Datenquelle).")
+                    Text("Oberfläche und Verkehr fließen in die Bewertung der Route ein.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Verkehr") {
                     VStack(alignment: .leading) {
-                        Text("Viel befahrene Straßen meiden: \(Int(trafficAvoidance * 100)) %")
-                        Slider(value: $trafficAvoidance, in: 0...1)
+                        Text("Viel befahrene Straßen meiden: \(Int(settingsStore.trafficAvoidance * 100)) %")
+                        Slider(value: $settingsStore.trafficAvoidance, in: 0...1)
                         Text("Weiche Präferenz — wird nur genutzt, wenn kein flacher Umweg existiert.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -132,11 +139,13 @@ struct ContentView: View {
                     } label: {
                         Text(isGenerating
                              ? "Erzeuge …"
-                             : (routeKind == .loopNoTurnaround ? "3 Rundkurse erzeugen" : "3 Strecken erzeugen"))
+                             : (settingsStore.routeKind == .loopNoTurnaround ? "3 Rundkurse erzeugen" : "3 Strecken erzeugen"))
                     }
                     .disabled(isGenerating || isLocating)
                     if generationFailed && !isGenerating {
-                        Text("Keine passende Strecke gefunden — bitte Distanz, Streckenart oder Höhenbudget anpassen.")
+                        Text(settingsStore.routeKind == .loopNoTurnaround
+                             ? "Keine passende echte Runde gefunden. Prüfe Startpunkt, Distanz, Endabstand und Höhenbudget (Höhen Daten können auch fehlen)."
+                             : "Keine passende Strecke innerhalb des Höhenbudgets gefunden — bitte Einstellungen anpassen oder Höhen Daten erneut laden.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
@@ -150,15 +159,22 @@ struct ContentView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(String(format: "%d.  %.2f km  (Ziel %.1f km)",
-                                            index + 1, candidate.distanceMeters / 1000, targetKm))
+                                            index + 1, candidate.distanceMeters / 1000, settingsStore.targetKm))
                                     .font(.headline)
-                                Text(String(format: "Anstieg ~%.0f m · Spannweite ~%.0f m · %d Abbiegestellen · %@",
-                                            candidate.elevationGainMeters, candidate.elevationRangeMeters,
-                                            candidate.maneuvers.count,
-                                            candidate.loopAnalysis.isSimpleLoop ? "echte Runde" : "Straßen wiederholen sich")
-                                    + (candidate.elevationGainMeters <= maxElevationMeters
-                                       && candidate.elevationRangeMeters <= maxElevationMeters
-                                       ? "" : " · über Höhenbudget!"))
+                                let loopValid = lastRequest.map { candidate.isValidLoop(for: $0) }
+                                    ?? candidate.loopAnalysis.isSimpleLoop
+                                let kindText = candidate.routeKind == .loopNoTurnaround
+                                    ? (loopValid ? "echte Runde" : "Runde ungültig")
+                                    : "Wende erlaubt"
+                                let elevationText = candidate.hasElevationData
+                                    ? String(format: "Anstieg ~%.0f m · Spannweite ~%.0f m",
+                                             candidate.elevationGainMeters, candidate.elevationRangeMeters)
+                                    : "Höhen Daten nicht verfügbar"
+                                let elevationWarning = candidate.hasElevationData
+                                    && (candidate.elevationGainMeters > settingsStore.maxElevationMeters
+                                        || candidate.elevationRangeMeters > settingsStore.maxElevationMeters)
+                                    ? " · über Höhenbudget!" : ""
+                                Text("\(elevationText) · \(candidate.maneuvers.count) Abbiegestellen · \(kindText)\(elevationWarning)")
                                     .font(.footnote).foregroundStyle(.secondary)
                                 if let shares = candidate.surfaceShares {
                                     let top = shares.sorted { $0.value > $1.value }.first
@@ -179,20 +195,24 @@ struct ContentView: View {
                             let req = RouteRequest(
                                 start: saved.polyline.first ?? wienFallback,
                                 targetDistanceMeters: saved.distanceMeters,
-                                maxElevationGainMeters: maxElevationMeters,
-                                maxElevationRangeMeters: maxElevationMeters,
-                                surface: surface,
-                                trafficAvoidance: trafficAvoidance,
-                                routeKind: saved.routeKind
+                                maxElevationGainMeters: settingsStore.maxElevationMeters,
+                                maxElevationRangeMeters: settingsStore.maxElevationMeters,
+                                surface: settingsStore.surface,
+                                trafficAvoidance: settingsStore.trafficAvoidance,
+                                routeKind: saved.routeKind,
+                                loopEndToleranceMeters: settingsStore.loopEndToleranceMeters
                             )
+                            let elevationText = saved.elevationGainMeters >= 0
+                                ? String(format: "Anstieg %.0f m", saved.elevationGainMeters)
+                                : "Höhen unbekannt"
                             NavigationLink {
                                 RouteDetailView(candidate: candidate, request: req)
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(saved.name).font(.headline)
-                                    Text(String(format: "%.2f km · Anstieg %.0f m · %@",
+                                    Text(String(format: "%.2f km · %@ · %@",
                                                 saved.distanceMeters / 1000,
-                                                saved.elevationGainMeters,
+                                                elevationText,
                                                 saved.routeKind == .loopNoTurnaround ? "Runde" : "Wende"))
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
@@ -316,41 +336,85 @@ struct ContentView: View {
         let provider = OSRMRoutingProvider()
         let request = RouteRequest(
             start: start,
-            targetDistanceMeters: targetKm * 1000,
-            maxElevationGainMeters: maxElevationMeters,
-            maxElevationRangeMeters: maxElevationMeters,
-            surface: surface,
-            trafficAvoidance: trafficAvoidance,
-            routeKind: routeKind
+            targetDistanceMeters: settingsStore.targetKm * 1000,
+            maxElevationGainMeters: settingsStore.maxElevationMeters,
+            maxElevationRangeMeters: settingsStore.maxElevationMeters,
+            surface: settingsStore.surface,
+            trafficAvoidance: settingsStore.trafficAvoidance,
+            routeKind: settingsStore.routeKind,
+            loopEndToleranceMeters: settingsStore.loopEndToleranceMeters
         )
         lastRequest = request
         let generator = RouteGenerator(provider: provider)
         let scorer = RouteScorer(provider: provider)
-        let loops = await generator.generateCandidates(for: request)
-        var candidates: [RouteCandidate] = []
-        for loop in loops { candidates.append(await scorer.score(polyline: loop, for: request)) }
-        var ranked = scorer.ranked(candidates, for: request)
 
-        // Höhenbudget und "echte Runde" sind Vorgaben, keine Wünsche:
-        // Erfüllt kein Kandidat beides, werden automatisch weitere
-        // Richtungen erzeugt und mitbewertet.
+        // Zuerst nur die drei distanzmäßig besten, geometrisch gültigen
+        // Kandidaten vollständig bewerten. So entfallen viele DEM- und
+        // Trace-Attribute-Aufrufe für offensichtlich ungeeignete Routen.
+        let initialLoops = await generator.generateCandidates(for: request)
+        var candidates = await scoreLoops(initialLoops, for: request, with: scorer)
+        var ranked = validCandidates(scorer.ranked(candidates, for: request), for: request)
+
         let elevationOK: (RouteCandidate) -> Bool = {
-            $0.elevationGainMeters <= request.maxElevationGainMeters
+            $0.hasElevationData
+                && $0.elevationGainMeters <= request.maxElevationGainMeters
                 && $0.elevationRangeMeters <= request.maxElevationRangeMeters
         }
-        let needsMore = ranked.isEmpty
-            || !ranked.contains(where: elevationOK)
-            || (request.routeKind == .loopNoTurnaround
-                && !ranked.contains { $0.loopAnalysis.isSimpleLoop })
-        if needsMore {
-            let extraHeadings: [Double] = request.routeKind == .loopNoTurnaround
-                ? [30, 90, 150, 210, 270, 330]
-                : [90, 210, 330]
-            let extraLoops = await generator.generateCandidates(for: request, headings: extraHeadings)
-            for loop in extraLoops { candidates.append(await scorer.score(polyline: loop, for: request)) }
-            ranked = scorer.ranked(candidates, for: request)
+        // Höhe und echte Runde sind harte Vorgaben. Fehlt beides in der
+        // ersten Auswahl, werden gezielt weitere Richtungen gesucht.
+        let needsMore = ranked.count < 3 || !ranked.contains(where: elevationOK)
+        if request.routeKind == .loopNoTurnaround {
+            // Bis zu zwei weitere, jeweils parallele Richtungsbatches.
+            // Abgebrochen wird so früh wie möglich, sobald drei gültige
+            // Runden mit eingehaltenem Höhenbudget vorliegen.
+            for extraHeadings in [[60.0, 180, 300], [30.0, 210, 330]] {
+                if ranked.count >= 3 && ranked.contains(where: elevationOK) { break }
+                let extraLoops = await generator.generateCandidates(for: request, headings: extraHeadings)
+                candidates.append(contentsOf: await scoreLoops(extraLoops, for: request, with: scorer))
+                ranked = validCandidates(scorer.ranked(candidates, for: request), for: request)
+            }
+        } else if needsMore {
+            let extraLoops = await generator.generateCandidates(for: request, headings: [90, 210, 330])
+            candidates.append(contentsOf: await scoreLoops(extraLoops, for: request, with: scorer))
+            ranked = validCandidates(scorer.ranked(candidates, for: request), for: request)
         }
-        results = ranked
+        // Über dem Budget oder ohne Höhen Daten wird nicht als passende
+        // Route angezeigt. Die Suche versucht vorher weitere Richtungen.
+        results = Array(ranked.filter(elevationOK).prefix(3))
         generationFailed = results.isEmpty
+    }
+
+    /// Bewertet höchstens drei Kandidaten, sortiert nach Distanzfehler.
+    private func scoreLoops(
+        _ loops: [[GeoPoint]],
+        for request: RouteRequest,
+        with scorer: RouteScorer
+    ) async -> [RouteCandidate] {
+        let selected = Array(loops.sorted {
+            abs(polylineLengthMeters($0) - request.targetDistanceMeters)
+                < abs(polylineLengthMeters($1) - request.targetDistanceMeters)
+        }.prefix(3))
+        switch selected.count {
+        case 0:
+            return []
+        case 1:
+            return [await scorer.score(polyline: selected[0], for: request)]
+        case 2:
+            async let first = scorer.score(polyline: selected[0], for: request)
+            async let second = scorer.score(polyline: selected[1], for: request)
+            return [await first, await second]
+        default:
+            async let first = scorer.score(polyline: selected[0], for: request)
+            async let second = scorer.score(polyline: selected[1], for: request)
+            async let third = scorer.score(polyline: selected[2], for: request)
+            return [await first, await second, await third]
+        }
+    }
+
+    /// Bei „Echte Runde“ werden ungültige Kandidaten vollständig entfernt,
+    /// nicht nur weiter unten in der Liste sortiert.
+    private func validCandidates(_ candidates: [RouteCandidate], for request: RouteRequest) -> [RouteCandidate] {
+        guard request.routeKind == .loopNoTurnaround else { return candidates }
+        return candidates.filter { $0.isValidLoop(for: request) }
     }
 }

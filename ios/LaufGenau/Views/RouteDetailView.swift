@@ -129,18 +129,25 @@ struct RouteDetailView: View {
             )
             statBadge(
                 title: "Anstieg / Spannweite",
-                value: String(format: "~%.0f m / ~%.0f m", candidate.elevationGainMeters, candidate.elevationRangeMeters),
-                detail: "Budget je ≤ \(Int(model.request.maxElevationGainMeters)) m",
-                ok: candidate.elevationGainMeters <= model.request.maxElevationGainMeters
+                value: candidate.hasElevationData
+                    ? String(format: "~%.0f m / ~%.0f m", candidate.elevationGainMeters, candidate.elevationRangeMeters)
+                    : "unbekannt",
+                detail: candidate.hasElevationData
+                    ? "Budget je ≤ \(Int(model.request.maxElevationGainMeters)) m"
+                    : "DEM-Daten nicht verfügbar",
+                ok: candidate.hasElevationData
+                    && candidate.elevationGainMeters <= model.request.maxElevationGainMeters
                     && candidate.elevationRangeMeters <= model.request.maxElevationRangeMeters
             )
             statBadge(
                 title: "Abbiegestellen",
                 value: "\(candidate.maneuvers.count)",
-                detail: candidate.loopAnalysis.isSimpleLoop
-                    ? "Echte Runde: keine Straße doppelt"
-                    : "Route wiederholt Straßen/Punkte",
-                ok: model.request.routeKind != .loopNoTurnaround || candidate.loopAnalysis.isSimpleLoop
+                detail: model.request.routeKind == .loopNoTurnaround
+                    ? (candidate.isValidLoop(for: model.request)
+                        ? "Echte Runde: keine Straße doppelt"
+                        : "Runde ungültig: Wiederholung, Wende oder Endabstand")
+                    : "Wende erlaubt",
+                ok: candidate.isValidLoop(for: model.request)
             )
             if let shares = candidate.surfaceShares,
                let top = shares.sorted(by: { $0.value > $1.value }).first {
@@ -483,9 +490,18 @@ final class RouteDetailModel: ObservableObject {
         isWorking = true
         defer { isWorking = false }
         do {
-            let routed = try await provider.route(through: [start] + waypoints + [start])
+            // Bei einer Runde mit erlaubtem Endabstand nicht künstlich
+            // wieder zum Start routten; der bisherige Endpunkt bleibt erhalten.
+            let endpoint = candidate.polyline.last ?? start
+            let routed = try await provider.route(through: [start] + waypoints + [endpoint])
             let scorer = RouteScorer(provider: provider)
-            candidate = await scorer.score(polyline: routed, for: request)
+            let revised = await scorer.score(polyline: routed, for: request)
+            if request.routeKind == .loopNoTurnaround && !revised.isValidLoop(for: request) {
+                waypoints = Self.deriveWaypoints(from: candidate.polyline)
+                errorText = "Diese Änderung würde die Runde ungültig machen (wiederholte Straße, Kehrtwendung oder zu großer Endabstand). Die vorherige Route bleibt erhalten."
+                return
+            }
+            candidate = revised
             errorText = nil
             await loadElevationProfile()
         } catch {

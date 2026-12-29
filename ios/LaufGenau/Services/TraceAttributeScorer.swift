@@ -6,7 +6,7 @@ import Foundation
 /// - Edge-Länge = Summe von `shape_attributes.length[begin..<end]`
 ///   (Achtung: lengths sind NICHT 1:1 zu den Edges — Index-Slicing nötig!).
 /// - "busy" = motorway/trunk/primary/secondary (Anteil an Gesamtlänge).
-struct TraceAttributeScorer {
+struct TraceAttributeScorer: Sendable {
     var endpoint = "https://valhalla1.openstreetmap.de/trace_attributes"
     var busyRoadClasses: Set<String> = ["motorway", "trunk", "primary", "secondary"]
 
