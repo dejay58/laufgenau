@@ -7,8 +7,19 @@ protocol RoutingProvider: Sendable {
     /// Route durch die Wegpunkte (snap-to-path) → Straßen-Polyline.
     func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint]
 
+    /// Bei Rundkursen können Zwischeneckpunkte als `through` statt als
+    /// Breakpoint übergeben werden. Der Standard implementiert den alten
+    /// Weg, damit bestehende Provider und Tests unverändert funktionieren.
+    func route(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint]
+
     /// Höhenprofil (DEM) entlang der Polyline, m pro Punkt (gleiche Länge).
     func elevations(along polyline: [GeoPoint]) async throws -> [Double]
+}
+
+extension RoutingProvider {
+    func route(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint] {
+        try await route(through: waypoints)
+    }
 }
 
 // MARK: - Distanz- & Richtungs-Utilities (rein, testbar)

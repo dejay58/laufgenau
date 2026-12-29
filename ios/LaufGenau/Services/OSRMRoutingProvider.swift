@@ -86,9 +86,16 @@ struct OSRMRoutingProvider: RoutingProvider {
     }
 
     func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
-        if preferSideRoads || avoidBusyRoads {
-            return try await valhallaRoute(through: waypoints)
+        try await route(through: waypoints, throughIntermediate: false)
+    }
+
+    func route(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint] {
+        if throughIntermediate || preferSideRoads || avoidBusyRoads {
+            // OSRM kennt keinen through-Location-Type. Ein Rundkurs muss
+            // deshalb auch ohne Straßenpräferenzen Valhalla verwenden.
+            return try await valhallaRoute(through: waypoints, throughIntermediate: throughIntermediate)
         }
+        // OSRM bleibt für gewöhnliche Routen und Out-and-back aktiv.
         let coords = waypoints.map { "\($0.longitude),\($0.latitude)" }.joined(separator: ";")
         guard let url = URL(string: "\(baseURL)/\(coords)?overview=full&steps=false&geometries=geojson") else {
             throw RoutingError.badURL
@@ -100,7 +107,11 @@ struct OSRMRoutingProvider: RoutingProvider {
     }
 
     private struct ValhallaRouteRequest: Encodable {
-        struct Location: Encodable { var lat: Double; var lon: Double }
+        struct Location: Encodable {
+            var lat: Double
+            var lon: Double
+            var type: String?
+        }
         struct PedestrianOptions: Encodable {
             var walkway_factor: Double
             var sidewalk_factor: Double
@@ -122,7 +133,19 @@ struct OSRMRoutingProvider: RoutingProvider {
 
     /// Valhalla liefert bei format=osrm eine Polyline mit Precision 6.
     /// So kann derselbe RoutingProvider Höhen- und Routing-Aufrufe nutzen.
-    private func valhallaRoute(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+    static func valhallaLocationType(
+        for index: Int,
+        waypointCount: Int,
+        throughIntermediate: Bool
+    ) -> String? {
+        // Nil wird vom JSONEncoder weggelassen. Dadurch bleibt der bisherige
+        // Request für Out-and-back und andere Nicht-Loop-Routen inhaltlich unverändert.
+        guard throughIntermediate else { return nil }
+        let isIntermediate = index > 0 && index < waypointCount - 1
+        return isIntermediate ? "through" : "break"
+    }
+
+    private func valhallaRoute(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint] {
         guard waypoints.count >= 2, let url = URL(string: valhallaRouteURL) else {
             throw RoutingError.badURL
         }
@@ -133,7 +156,20 @@ struct OSRMRoutingProvider: RoutingProvider {
             driveway_factor: avoidBusyRoads ? 3.0 : 5.0
         )
         let body = ValhallaRouteRequest(
-            locations: waypoints.map { ValhallaRouteRequest.Location(lat: $0.latitude, lon: $0.longitude) },
+            locations: waypoints.enumerated().map { index, point in
+                // Breakpoints erzwingen an beliebigen Polygon-Eckpunkten
+                // häufig einen Rückweg auf dieselbe Straße. `through` lässt
+                // Valhalla die Zwischeneckpunkte als Durchgangsziele behandeln.
+                return ValhallaRouteRequest.Location(
+                    lat: point.latitude,
+                    lon: point.longitude,
+                    type: Self.valhallaLocationType(
+                        for: index,
+                        waypointCount: waypoints.count,
+                        throughIntermediate: throughIntermediate
+                    )
+                )
+            },
             costing: "pedestrian",
             costing_options: ValhallaRouteRequest.CostingOptions(pedestrian: options),
             format: "osrm"

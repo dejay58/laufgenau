@@ -21,6 +21,41 @@ final class LaufGenauTests: XCTestCase {
         }
     }
 
+    private final class RouteCallRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [Bool] = []
+
+        func record(_ value: Bool) {
+            lock.lock()
+            values.append(value)
+            lock.unlock()
+        }
+
+        var recorded: [Bool] {
+            lock.lock()
+            defer { lock.unlock() }
+            return values
+        }
+    }
+
+    private struct RecordingProvider: RoutingProvider {
+        let recorder: RouteCallRecorder
+
+        func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+            recorder.record(false)
+            return waypoints
+        }
+
+        func route(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint] {
+            recorder.record(throughIntermediate)
+            return waypoints
+        }
+
+        func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
+            Array(repeating: 0, count: max(1, polyline.count))
+        }
+    }
+
     /// Immer eine zu lange, geschlossen geroutete Route: Der Generator muss
     /// sie symmetrisch auf den harten Zielkorridor kürzen können.
     private struct FixedLongRouteProvider: RoutingProvider {
@@ -89,6 +124,48 @@ final class LaufGenauTests: XCTestCase {
             let length = polylineLengthMeters(loop)
             XCTAssertEqual(length, 2000, accuracy: 60) // ±3 % mit Polygon-Fakeprovider
         }
+    }
+
+    func testLoopUsesThroughAndOutAndBackKeepsBreakpoints() async {
+        let recorder = RouteCallRecorder()
+        let generator = RouteGenerator(provider: RecordingProvider(recorder: recorder))
+        let start = GeoPoint(latitude: 0, longitude: 0)
+        var request = RouteRequest(
+            start: start,
+            targetDistanceMeters: 2000,
+            maxElevationGainMeters: 50,
+            maxElevationRangeMeters: 50,
+            surface: .mixed,
+            trafficAvoidance: 0
+        )
+
+        _ = await generator.generateLoop(for: request, headingDegrees: 30)
+        request.routeKind = .simpleOutAndBack
+        _ = await generator.generateOutAndBack(for: request, headingDegrees: 30)
+
+        let flags = recorder.recorded
+        XCTAssertEqual(flags.first, true, "Rundkurse müssen through-Zwischenpunkte verwenden")
+        XCTAssertTrue(flags.contains(false), "Out-and-back muss den bisherigen Breakpoint-Pfad nutzen")
+    }
+
+    func testValhallaLoopLocationTypes() {
+        let types: [String?] = (0..<5).map {
+            OSRMRoutingProvider.valhallaLocationType(
+                for: $0,
+                waypointCount: 5,
+                throughIntermediate: true
+            )
+        }
+        XCTAssertEqual(types, ["break", "through", "through", "through", "break"])
+
+        let breakTypes: [String?] = (0..<5).map {
+            OSRMRoutingProvider.valhallaLocationType(
+                for: $0,
+                waypointCount: 5,
+                throughIntermediate: false
+            )
+        }
+        XCTAssertTrue(breakTypes.allSatisfy { $0 == nil })
     }
 
     func testManeuverExtractorOnSquare() {

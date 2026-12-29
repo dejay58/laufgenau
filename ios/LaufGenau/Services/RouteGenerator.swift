@@ -30,10 +30,11 @@ struct RouteGenerator: Sendable {
     /// Geometrie- und Höhenfilter bleiben unverändert.
     private func routeWithFallback(
         through waypoints: [GeoPoint],
-        request: RouteRequest
+        request: RouteRequest,
+        throughIntermediate: Bool = false
     ) async throws -> [GeoPoint] {
         do {
-            let route = try await provider.route(through: waypoints)
+            let route = try await provider.route(through: waypoints, throughIntermediate: throughIntermediate)
             guard route.count > 1 else { throw RoutingError.noRoute }
             return route
         } catch {
@@ -48,7 +49,8 @@ struct RouteGenerator: Sendable {
             var combined: [GeoPoint] = []
             for index in 0..<(waypoints.count - 1) {
                 let segment = try await provider.route(
-                    through: [waypoints[index], waypoints[index + 1]]
+                    through: [waypoints[index], waypoints[index + 1]],
+                    throughIntermediate: throughIntermediate
                 )
                 guard segment.count > 1 else { throw RoutingError.noRoute }
                 if combined.isEmpty {
@@ -135,7 +137,7 @@ struct RouteGenerator: Sendable {
         return nil
     }
 
-    /// Kalibriert eine bestimmte Rundform per Bisektion. Ein ungültiger
+    /// Kalibriert eine bestimmte Rundform über mehrere Skalen. Ein ungültiger
     /// Kandidat wird niemals als bestes Ergebnis gespeichert.
     private func calibrateLoop(
         for request: RouteRequest,
@@ -149,7 +151,6 @@ struct RouteGenerator: Sendable {
         )
         let acceptableError = acceptableDistanceError(for: request)
         let shapeID = "\(shape.intermediateCount)-\(shape.endGapFraction)"
-        var low = 0.5, high = 2.5
         var best: LoopSearchResult?
         var bestError = Double.greatestFiniteMagnitude
         var attempts = 0
@@ -157,11 +158,13 @@ struct RouteGenerator: Sendable {
         var geometryRejections = 0
         var distanceRejections = 0
 
-        // Erst der realistische Radius (Faktor 1.0), danach Bisektion.
-        // Zwölf feinere Versuche decken auch Wegenetz-Wechsel und kurze
-        // erste Kandidaten ab; Form- und Richtungsvielfalt kommen aus Batches.
-        for iteration in 0..<12 {
-            let scale = iteration == 0 ? 1.0 : (low + high) / 2
+        // Das Straßennetz ist nicht monoton: Ein größerer Radius kann eine
+        // andere, kürzere oder selbstkreuzende Route erzeugen. Die gemischte
+        // Skalenfolge prüft deshalb auch lokale valide Fenster, statt nur
+        // einer Bisektionsrichtung zu folgen.
+        let scales = [1.0, 0.75, 0.65, 0.70, 0.85, 0.60, 0.55, 0.90, 1.15, 0.50, 1.30, 0.40]
+        for iteration in 0..<scales.count {
+            let scale = scales[iteration]
             let waypoints = loopWaypoints(
                 start: request.start,
                 radiusKm: baseRadiusKm * scale,
@@ -175,11 +178,16 @@ struct RouteGenerator: Sendable {
                 "shape": shapeID,
                 "iteration": String(iteration),
                 "scale": String(format: "%.4f", scale),
-                "waypoint_count": String(waypoints.count)
+                "waypoint_count": String(waypoints.count),
+                "intermediate_type": "through"
             ])
             let route: [GeoPoint]
             do {
-                route = try await routeWithFallback(through: waypoints, request: request)
+                route = try await routeWithFallback(
+                    through: waypoints,
+                    request: request,
+                    throughIntermediate: true
+                )
             } catch {
                 routingFailures += 1
                 record(.routing, "routing_failed", request: request, fields: [
@@ -265,8 +273,6 @@ struct RouteGenerator: Sendable {
                 }
             }
 
-            if length < request.targetDistanceMeters { low = scale } else { high = scale }
-            if high - low < 0.002 { break }
         }
         record(.generation, "calibration_finished", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees),
@@ -436,7 +442,7 @@ struct RouteGenerator: Sendable {
 
     /// Drei Richtungen gleichzeitig statt sequenziell. Das ist der wichtigste
     /// Geschwindigkeitsfaktor: Die Routing-Aufrufe laufen parallel, während
-    /// die Bisektion pro Richtung nur noch wenige Anfragen benötigt.
+    /// die gemischte Skalensuche pro Richtung arbeitet.
     private func generateLoopBatch(for request: RouteRequest, headings: [Double]) async -> [[GeoPoint]] {
         switch headings.count {
         case 0:
