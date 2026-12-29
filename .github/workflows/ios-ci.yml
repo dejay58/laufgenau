@@ -32,6 +32,10 @@ on:
 jobs:
   build:
     name: Bauen (${{ matrix.os }})
+    # Push besitzt bereits den eigenständigen Upload-Job mit Compile + Tests.
+    # Die Matrix ist nur für manuelle CI ohne TestFlight-Upload vorgesehen;
+    # so konkurrieren keine zwei Composite-Builds um denselben Runner.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight == false }}
     strategy:
       fail-fast: false
       matrix:
