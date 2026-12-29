@@ -587,8 +587,7 @@ final class LaufGenauTests: XCTestCase {
             XCTAssertTrue(RouteSimplifier.containsOnlyOriginalEdges(raw, candidate.polyline))
             XCTAssertLessThanOrEqual(
                 haversineMeters(candidate.polyline.first!, candidate.polyline.last!),
-                5,
-                accuracy: 0.01
+                5.01
             )
         }
 

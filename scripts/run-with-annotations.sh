@@ -25,11 +25,21 @@ import sys
 path = sys.argv[1]
 with open(path, encoding="utf-8", errors="replace") as handle:
     lines = [line.rstrip() for line in handle]
-needles = ("error:", "Error", "failed", "Failed", "FAILED")
-selected = [line for line in lines if any(needle in line for needle in needles)]
-if not selected:
-    selected = lines[-40:]
-for line in selected[-80:]:
+needles = ("error:", "failed", "Failed", "FAILED")
+selected_indexes = [
+    index for index, line in enumerate(lines)
+    if any(needle in line for needle in needles)
+]
+if not selected_indexes:
+    selected_indexes = list(range(max(0, len(lines) - 40), len(lines)))
+# Kontext verhindert, dass eine Compilerquelle ohne die eigentliche
+# Fehlermeldung übrig bleibt. Dateinamen wie FTPError.swift erzeugen dagegen
+# kein Rauschen mehr.
+selected = set()
+for index in selected_indexes:
+    selected.update(range(max(0, index - 2), min(len(lines), index + 3)))
+for index in sorted(selected)[-120:]:
+    line = lines[index]
     # GitHub workflow commands: percent and carriage return must be escaped.
     line = line.replace("%", "%25").replace("\r", "%0D")[:1000]
     print("::error::" + line)

@@ -389,7 +389,7 @@ struct RouteGenerator: Sendable {
                 routingFailures += 1
                 break
             }
-            if let best, bestError > acceptableError, bestLength > 0 {
+            if let best = best, bestError > acceptableError, bestLength > 0 {
                 let suggested = bestScale * request.targetDistanceMeters / bestLength
                 if suggested >= 0.35, suggested <= 1.50,
                    !scales.contains(where: { abs($0 - suggested) < 0.015 }),
