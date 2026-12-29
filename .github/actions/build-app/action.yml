@@ -9,13 +9,13 @@ runs:
         xcode-version: latest-stable
     - name: XcodeGen installieren
       shell: bash
-      run: scripts/install-xcodegen.sh
+      run: scripts/install-xcodegen.sh || { status=$?; echo "::error::XcodeGen-Installation fehlgeschlagen (Exit $status)"; exit "$status"; }
     - name: Projekt generieren
       shell: bash
       working-directory: ios
       run: |
         export PATH="${RUNNER_TEMP}/runningmaps-xcodegen/xcodegen/bin:$PATH"
-        xcodegen generate
+        xcodegen generate || { status=$?; echo "::error::XcodeGen-Projektgenerierung fehlgeschlagen (Exit $status)"; exit "$status"; }
     - name: App kompilieren (ohne Signierung)
       shell: bash
       run: |
@@ -24,7 +24,7 @@ runs:
           -scheme LaufGenau \
           -configuration Debug \
           -destination 'generic/platform=iOS' \
-          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_ALLOWED=NO || { status=$?; echo "::error::App-Build fehlgeschlagen (Exit $status)"; exit "$status"; }
     - name: Unit-Tests laufen lassen
       shell: bash
       run: |
@@ -34,4 +34,4 @@ runs:
           -project ios/LaufGenau.xcodeproj \
           -scheme LaufGenau \
           -destination "id=$SIM_ID" \
-          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_ALLOWED=NO || { status=$?; echo "::error::Unit-Tests fehlgeschlagen (Exit $status)"; exit "$status"; }
