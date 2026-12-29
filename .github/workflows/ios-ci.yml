@@ -48,9 +48,9 @@ jobs:
     # Runner führt Compile + Tests selbst aus und ist nicht von ausgelasteten
     # Matrix-Runnern abhängig.
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload_testflight) }}
-    # Der Intel-Runner blieb bei zwei parallelen Composite-Builds im selben
-    # Schritt hängen. macos-15 lief im selben CI-Lauf erfolgreich durch.
-    runs-on: macos-15
+    # Auf Push läuft nur dieser Job. Der Intel-Runner ist verfügbar; die
+    # Matrix bleibt für manuelle CI ohne Upload reserviert.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       APPLE_CERTIFICATE_P12_B64: ${{ secrets.APPLE_CERTIFICATE_P12_B64 }}
