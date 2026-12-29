@@ -130,13 +130,16 @@ struct FTPLogUploader {
             guard case .serverReply(let code, _) = error, code == 550 else { throw error }
         }
 
-        let components = path.split(separator: "/").map(String.init)
+        // Im Aufbaupfad immer absolute Pfade verwenden. Sonst würde nach dem
+        // Wechsel in einen relativen ersten Ordner der nächste Bestandteil
+        // erneut relativ zu diesem Ordner interpretiert.
+        let absolutePath = path.hasPrefix("/") ? path : "/" + path
+        let components = absolutePath.split(separator: "/").map(String.init)
         guard !components.isEmpty,
               components.allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\r") && !$0.contains("\n") }) else {
             throw FTPLogUploadError.invalidRemoteDirectory
         }
-        let absolute = path.hasPrefix("/")
-        var current = absolute ? "/" : ""
+        var current = "/"
         for component in components {
             if current.isEmpty {
                 current = component
@@ -195,8 +198,9 @@ struct FTPLogUploader {
 
     private func ftpErrorCode(_ error: Error) -> String? {
         guard let ftpError = error as? FTPError else { return nil }
-        if case .serverReply(let code, _) = ftpError, let code {
-            return "ftp_\(code)"
+        if case .serverReply(let code, _) = ftpError {
+            guard let responseCode = code else { return nil }
+            return "ftp_\(responseCode)"
         }
         return nil
     }

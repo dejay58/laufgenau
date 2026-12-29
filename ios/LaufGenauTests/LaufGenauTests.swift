@@ -231,12 +231,15 @@ final class LaufGenauTests: XCTestCase {
     }
 
     func testValhallaPolyline6Decoder() {
-        let points = OSRMRoutingProvider.decodePolyline6("_do}zA_vjg^smT_pR[o}@")
-        XCTAssertEqual(points?.count, 3)
-        XCTAssertEqual(points?.first?.latitude, 48.21, accuracy: 0.000001)
-        XCTAssertEqual(points?.first?.longitude, 16.39, accuracy: 0.000001)
-        XCTAssertEqual(points?.last?.latitude, 48.221, accuracy: 0.000001)
-        XCTAssertEqual(points?.last?.longitude, 16.401, accuracy: 0.000001)
+        guard let points = OSRMRoutingProvider.decodePolyline6("_do}zA_vjg^smT_pR[o}@"),
+              points.count == 3 else {
+            XCTFail("Polyline konnte nicht mit drei Punkten dekodiert werden")
+            return
+        }
+        XCTAssertEqual(points[0].latitude, 48.21, accuracy: 0.000001)
+        XCTAssertEqual(points[0].longitude, 16.39, accuracy: 0.000001)
+        XCTAssertEqual(points[2].latitude, 48.221, accuracy: 0.000001)
+        XCTAssertEqual(points[2].longitude, 16.401, accuracy: 0.000001)
     }
 
     func testDistanceToleranceIsCappedAtOneHundredMeters() {

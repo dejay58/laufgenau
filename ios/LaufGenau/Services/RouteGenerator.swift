@@ -159,7 +159,7 @@ struct RouteGenerator: Sendable {
 
         // Erst der realistische Radius (Faktor 1.0), danach Bisektion.
         // Zwölf feinere Versuche decken auch Wegenetz-Wechsel und kurze
-        // first candidates ab; Form- und Richtungsvielfalt kommen aus Batches.
+        // erste Kandidaten ab; Form- und Richtungsvielfalt kommen aus Batches.
         for iteration in 0..<12 {
             let scale = iteration == 0 ? 1.0 : (low + high) / 2
             let waypoints = loopWaypoints(

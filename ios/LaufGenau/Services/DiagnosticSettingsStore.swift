@@ -72,7 +72,9 @@ final class DiagnosticSettingsStore: ObservableObject {
             let normalizedDirectory = stored.remoteDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
             // Build 8 noch den alten Hauptordner gespeichert. Diagnose-Dateien
             // gehören seit diesem Fix in einen eigenen, klar trenbaren Ordner.
-            remoteDirectory = normalizedDirectory.isEmpty || normalizedDirectory == "/RunningMaps/"
+            remoteDirectory = normalizedDirectory.isEmpty
+                || normalizedDirectory == "/RunningMaps/"
+                || normalizedDirectory == "/RunningMaps"
                 ? Self.defaultRemoteDirectory
                 : normalizedDirectory
             useFTPS = stored.useFTPS

@@ -117,7 +117,7 @@ def finalize() -> None:
             "data": [{"type": "betaGroups", "id": GROUP_ID}]
         })
 
-    # UnabhängigeEndprüfung, nicht nur der Status des PATCH/POST.
+    # Unabhängige Endprüfung, nicht nur der Status des PATCH/POST.
     result = asc.request("GET", f"/v1/builds/{build_id}")
     final = result["data"]
     final_attributes = final.get("attributes", {})
