@@ -119,5 +119,10 @@ jobs:
           ASC_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           ASC_API_KEY_PEM: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
         run: |
-          python3 -m pip install --user --quiet PyJWT requests
-          python3 scripts/finalize-testflight.py
+          # PEP 668 verbietet --user-Installationen in der Homebrew-Python-
+          # Umgebung des Runners. Eine isolierte venv ist reproduzierbar und
+          # ändert keine Systempakete.
+          VENV="$RUNNER_TEMP/testflight-venv"
+          python3 -m venv "$VENV"
+          "$VENV/bin/python" -m pip install --quiet PyJWT requests
+          "$VENV/bin/python" scripts/finalize-testflight.py
