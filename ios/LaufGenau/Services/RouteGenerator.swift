@@ -267,7 +267,7 @@ private extension Array {
         var result: [[Element]] = []
         var index = 0
         while index < count {
-            result.append(Array(self[index..<min(index + size, count)]))
+            result.append(Array(self[index..<Swift.min(index + size, count)]))
             index += size
         }
         return result
