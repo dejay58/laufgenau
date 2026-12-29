@@ -23,7 +23,7 @@ struct DiagnosticSettingsView: View {
                     TextField("Zielordner", text: $store.remoteDirectory)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Text("Der Zielordner muss auf dem Server bereits existieren.")
+                    Text("Standard: /RunningMaps/diagnose/. Der Ordner wird beim Upload bei Bedarf angelegt.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Picker("Verbindung", selection: $store.useFTPS) {

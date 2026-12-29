@@ -19,10 +19,9 @@ struct RouteGenerator: Sendable {
     }
 
     private func acceptableDistanceError(for request: RouteRequest) -> Double {
-        max(
-            request.toleranceMeters * 2,
-            min(100, request.targetDistanceMeters * 0.02)
-        )
+        // Die UI und der Generator verwenden exakt denselben harten Korridor.
+        // Ein Best-effort-Fallback darf ihn nicht aufweichen.
+        request.toleranceMeters
     }
 
     /// Routing mit einem segmentweisen Fallback. Manche OSRM-Instanzen
@@ -120,11 +119,10 @@ struct RouteGenerator: Sendable {
                 return result.polyline
             }
         }
-        if let bestFallback {
-            // Best-so-far bleibt sichtbar, statt bei einer nicht konvergenten
-            // Bisektion komplett keine Ausgabe zu erzeugen. Die tatsächliche
-            // Distanz wird in der UI weiterhin ausgewiesen und eine Abweichung
-            // wird ausdrücklich als Warnung gezeigt.
+        if let bestFallback, bestFallbackError <= acceptableError {
+            // Nur ein Kandidat innerhalb des hart gesetzten Korridors darf
+            // zurückgegeben werden. Ein 4,28-km-Ergebnis für 5 km ist kein
+            // akzeptabler Best-effort-Fallback.
             record(.generation, "loop_search_best_effort", request: request, fields: [
                 "heading": String(format: "%.1f", headingDegrees),
                 "error_m": String(format: "%.2f", bestFallbackError)
@@ -151,7 +149,7 @@ struct RouteGenerator: Sendable {
         )
         let acceptableError = acceptableDistanceError(for: request)
         let shapeID = "\(shape.intermediateCount)-\(shape.endGapFraction)"
-        var low = 0.5, high = 1.8
+        var low = 0.5, high = 2.5
         var best: LoopSearchResult?
         var bestError = Double.greatestFiniteMagnitude
         var attempts = 0
@@ -160,9 +158,9 @@ struct RouteGenerator: Sendable {
         var distanceRejections = 0
 
         // Erst der realistische Radius (Faktor 1.0), danach Bisektion.
-        // Acht Versuche decken auch Wegenetz-Wechsel ab; die Form- und
-        // Richtungsvielfalt kommt zusätzlich aus den parallelen Batches.
-        for iteration in 0..<8 {
+        // Zwölf feinere Versuche decken auch Wegenetz-Wechsel und kurze
+        // first candidates ab; Form- und Richtungsvielfalt kommen aus Batches.
+        for iteration in 0..<12 {
             let scale = iteration == 0 ? 1.0 : (low + high) / 2
             let waypoints = loopWaypoints(
                 start: request.start,
@@ -268,7 +266,7 @@ struct RouteGenerator: Sendable {
             }
 
             if length < request.targetDistanceMeters { low = scale } else { high = scale }
-            if high - low < 0.01 { break }
+            if high - low < 0.002 { break }
         }
         record(.generation, "calibration_finished", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees),
@@ -283,20 +281,21 @@ struct RouteGenerator: Sendable {
         return best
     }
 
-    /// Out-and-back-Kandidat („Einfach, Wende erlaubt“). Hier ist ein
-    /// Wiederholen der Straße ausdrücklich erlaubt; die Gesamtlänge wird
-    /// per Bisektion auf die Ziel-Distanz kalibriert.
+    /// Out-and-back-Kandidat („Einfach, Wende erlaubt“). Wiederholen der
+    /// Straße ist ausdrücklich erlaubt. Zu lange Routen werden symmetrisch
+    /// auf der bereits gerouteten Geometrie gekürzt; zu kurze Routen werden
+    /// mit mehr Bisektionsschritten weiter kalibriert.
     func generateOutAndBack(for request: RouteRequest, headingDegrees: Double) async -> [GeoPoint]? {
         let baseHalfKm = request.targetDistanceMeters / 2 * 1.27 / 1000.0
         let allowedError = acceptableDistanceError(for: request)
-        var low = 0.5, high = 1.8
+        var low = 0.5, high = 2.5
         var best: [GeoPoint]?
         var bestError = Double.greatestFiniteMagnitude
         record(.generation, "out_and_back_started", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees)
         ])
 
-        for iteration in 0..<8 {
+        for iteration in 0..<12 {
             let scale = iteration == 0 ? 1.0 : (low + high) / 2
             let far = offsetPoint(
                 from: request.start,
@@ -323,41 +322,86 @@ struct RouteGenerator: Sendable {
                 ])
                 break
             }
-            let length = polylineLengthMeters(route)
+            let originalLength = polylineLengthMeters(route)
+            var candidate = route
+            // Ein zu langer Out-and-back-Verlauf kann ohne neue Route auf
+            // genau die halbe Distanz hin und denselben Weg zurück gekürzt
+            // werden. Start und Ende bleiben dadurch identisch.
+            if originalLength > request.targetDistanceMeters + allowedError,
+               let trimmed = trimOutAndBack(route, to: request.targetDistanceMeters) {
+                candidate = trimmed
+            }
+            let length = polylineLengthMeters(candidate)
             let error = abs(length - request.targetDistanceMeters)
             record(.distance, "distance_check", request: request, fields: [
                 "mode": "out_and_back",
                 "heading": String(format: "%.1f", headingDegrees),
                 "iteration": String(iteration),
                 "length_m": String(format: "%.2f", length),
+                "original_length_m": String(format: "%.2f", originalLength),
                 "target_m": String(format: "%.2f", request.targetDistanceMeters),
                 "error_m": String(format: "%.2f", error),
                 "acceptable_error_m": String(format: "%.2f", allowedError)
             ])
-            // Auch ein nicht exakt kalibrierter Kandidat ist besser als keine
-            // Ausgabe. Er bleibt durch die Distanzanzeige als Abweichung
-            // erkennbar; Höhen- und Rundenfilter werden nicht gelockert.
             if error < bestError {
-                best = route
+                best = candidate
                 bestError = error
             }
-            if error <= request.toleranceMeters {
+            if error <= allowedError {
                 record(.generation, "out_and_back_succeeded", request: request, fields: [
                     "heading": String(format: "%.1f", headingDegrees),
                     "length_m": String(format: "%.2f", length)
                 ])
-                return route
+                return candidate
             }
-            if length < request.targetDistanceMeters { low = scale } else { high = scale }
-            if high - low < 0.01 { break }
+            if originalLength < request.targetDistanceMeters { low = scale } else { high = scale }
+            if high - low < 0.002 { break }
         }
         record(.generation, "out_and_back_finished", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees),
-            "accepted": best != nil ? "true" : "false",
+            "accepted": bestError <= allowedError ? "true" : "false",
             "best_error_m": bestError == Double.greatestFiniteMagnitude
                 ? "none" : String(format: "%.2f", bestError)
         ])
-        return best
+        return bestError <= allowedError ? best : nil
+    }
+
+    /// Schneidet einen gerouteten Out-and-back-Verlauf symmetrisch auf die
+    /// gewünschte Gesamtlänge. Es werden ausschließlich vorhandene
+    /// Routing-Punkte und interpolierte Punkte auf denselben Segmenten genutzt.
+    private func trimOutAndBack(_ route: [GeoPoint], to targetMeters: Double) -> [GeoPoint]? {
+        guard route.count >= 3, targetMeters > 0 else { return nil }
+        let total = polylineLengthMeters(route)
+        guard total > targetMeters else { return nil }
+        let half = targetMeters / 2
+        var prefix: [GeoPoint] = [route[0]]
+        var accumulated = 0.0
+
+        for index in 1..<route.count {
+            let a = route[index - 1], b = route[index]
+            let segment = haversineMeters(a, b)
+            guard segment > 0 else { continue }
+            if accumulated + segment <= half {
+                prefix.append(b)
+                accumulated += segment
+                if accumulated >= half { break }
+            } else {
+                let fraction = (half - accumulated) / segment
+                let point = GeoPoint(
+                    latitude: a.latitude + (b.latitude - a.latitude) * fraction,
+                    longitude: a.longitude + (b.longitude - a.longitude) * fraction
+                )
+                if point != prefix.last { prefix.append(point) }
+                break
+            }
+        }
+        guard prefix.count >= 2 else { return nil }
+        var result = prefix
+        // Den Umkehrpunkt nur einmal aufnehmen, dann den Weg zurücklaufen.
+        for point in prefix.dropLast().reversed() {
+            result.append(point)
+        }
+        return result
     }
 
     /// Mehrere Kandidaten (verschiedene Richtungen). Die erste Runde nutzt

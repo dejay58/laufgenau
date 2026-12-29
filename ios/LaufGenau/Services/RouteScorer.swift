@@ -26,7 +26,7 @@ struct RouteScorer: Sendable {
             "distance_m": String(format: "%.2f", distance)
         ])
         async let heightsTask = provider.elevations(along: polyline)
-        async let traceTask = traceScorer.shares(along: polyline)
+        async let traceTask = traceScorer.analyze(along: polyline)
 
         var heights: [Double] = []
         do {
@@ -40,7 +40,7 @@ struct RouteScorer: Sendable {
             ])
         }
 
-        var trace: (surface: [String: Double], busy: Double)?
+        var trace: TraceAttributeScorer.TraceAnalysis?
         do {
             trace = try await traceTask
         } catch {
@@ -60,7 +60,9 @@ struct RouteScorer: Sendable {
             elevationGainMeters: stats.gain,
             elevationRangeMeters: stats.range,
             surfaceShares: trace?.surface,
-            busyRoadShare: trace?.busy,
+            busyRoadShare: trace?.hasData == true ? trace?.busy : nil,
+            sideRoadShare: trace?.hasData == true ? trace?.sideRoad : nil,
+            crossings: trace?.hasData == true ? trace?.crossings : nil,
             maneuvers: ManeuverExtractor.extract(from: polyline),
             routeKind: request.routeKind,
             loopAnalysis: LoopAnalyzer.analyze(polyline: polyline)
@@ -94,9 +96,10 @@ struct RouteScorer: Sendable {
         return candidate
     }
 
-    /// Sortiert Kandidaten: (0) bei "Echte Runde" echte einfache Schleife
-    /// (keine Straße/Punkt doppelt, LoopAnalyzer) und ohne Kehrtwendung,
-    /// (1) Höhenbudget eingehalten, (2) Distanzfehler, (3) weniger Anstieg.
+    /// Sortiert Kandidaten: bei "Echte Runde" zuerst geometrisch gültige
+    /// Schleifen, dann harter Distanzkorridor und Höhenbudget. Erst danach
+    /// beeinflussen der Verkehrs-Schalter und die Nebenstraßen-Präferenz das
+    /// Ranking. Fehlende OSM-Daten werden nicht als null Verkehr gewertet.
     func ranked(_ candidates: [RouteCandidate], for request: RouteRequest) -> [RouteCandidate] {
         candidates.sorted { a, b in
             if request.routeKind == .loopNoTurnaround {
@@ -107,6 +110,9 @@ struct RouteScorer: Sendable {
                     return !a.hasTurnaround
                 }
             }
+            let aDistanceOK = a.hasTargetDistance(for: request)
+            let bDistanceOK = b.hasTargetDistance(for: request)
+            if aDistanceOK != bDistanceOK { return aDistanceOK }
             let aOK = a.hasElevationData
                 && a.elevationGainMeters <= request.maxElevationGainMeters
                 && a.elevationRangeMeters <= request.maxElevationRangeMeters
@@ -114,6 +120,13 @@ struct RouteScorer: Sendable {
                 && b.elevationGainMeters <= request.maxElevationGainMeters
                 && b.elevationRangeMeters <= request.maxElevationRangeMeters
             if aOK != bOK { return aOK }
+            if request.avoidBusyRoads, let aBusy = a.busyRoadShare, let bBusy = b.busyRoadShare,
+               aBusy != bBusy {
+                return aBusy < bBusy
+            }
+            if let aSide = a.sideRoadShare, let bSide = b.sideRoadShare, aSide != bSide {
+                return aSide > bSide
+            }
             let aErr = abs(a.distanceMeters - request.targetDistanceMeters)
             let bErr = abs(b.distanceMeters - request.targetDistanceMeters)
             if aErr != bErr { return aErr < bErr }

@@ -126,12 +126,9 @@ struct ContentView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Verkehr") {
-                    VStack(alignment: .leading) {
-                        Text("Viel befahrene Straßen meiden: \(Int(settingsStore.trafficAvoidance * 100)) %")
-                        Slider(value: $settingsStore.trafficAvoidance, in: 0...1)
-                        Text("Weiche Präferenz — wird nur genutzt, wenn kein flacher Umweg existiert.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
+                    Toggle("Viel befahrene Straßen meiden", isOn: $settingsStore.avoidBusyRoads)
+                    Text("Wenn möglich werden Seiten-, Wohn- und Fußwege gegenüber Hauptstraßen bevorzugt. Die Distanz- und Höhengrenzen bleiben dabei unverändert.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if let best = results.first {
                     Section("Karte") {
@@ -151,8 +148,8 @@ struct ContentView: View {
                     .disabled(isGenerating || isLocating)
                     if generationFailed && !isGenerating {
                         Text(settingsStore.routeKind == .loopNoTurnaround
-                             ? "Keine passende echte Runde gefunden. Prüfe Startpunkt, Distanz, Endabstand und Höhenbudget (Höhen Daten können auch fehlen)."
-                             : "Keine passende Strecke innerhalb des Höhenbudgets gefunden — bitte Einstellungen anpassen oder Höhen Daten erneut laden.")
+                             ? "Keine passende echte Runde im Zielkorridor (höchstens ±100 m) gefunden. Prüfe Startpunkt, Endabstand und Höhenbudget."
+                             : "Keine passende Strecke im Zielkorridor (höchstens ±100 m) und Höhenbudget gefunden — bitte Einstellungen anpassen oder Höhen Daten erneut laden.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
@@ -168,7 +165,9 @@ struct ContentView: View {
                                 let targetDistance = lastRequest?.targetDistanceMeters
                                     ?? settingsStore.targetKm * 1000
                                 let distanceError = abs(candidate.distanceMeters - targetDistance)
-                                let distanceWarning = distanceError > targetDistance * 0.005
+                                let distanceTolerance = lastRequest?.toleranceMeters
+                                    ?? min(100, max(25, targetDistance * 0.02))
+                                let distanceWarning = distanceError > distanceTolerance
                                     ? String(format: " · Abweichung %.0f m", distanceError) : ""
                                 Text(String(format: "%d.  %.2f km  (Ziel %.1f km)%@",
                                             index + 1, candidate.distanceMeters / 1000,
@@ -187,11 +186,16 @@ struct ContentView: View {
                                     && (candidate.elevationGainMeters > settingsStore.maxElevationMeters
                                         || candidate.elevationRangeMeters > settingsStore.maxElevationMeters)
                                     ? " · über Höhenbudget!" : ""
-                                Text("\(elevationText) · \(candidate.maneuvers.count) Abbiegestellen · \(kindText)\(elevationWarning)")
+                                let crossingText = candidate.crossings.map { "\($0.count) Überquerungen" }
+                                    ?? "Überquerungen unbekannt"
+                                Text("\(elevationText) · \(candidate.maneuvers.count) Abbiegestellen · \(crossingText) · \(kindText)\(elevationWarning)")
                                     .font(.footnote).foregroundStyle(.secondary)
                                 if let shares = candidate.surfaceShares {
                                     let top = shares.sorted { $0.value > $1.value }.first
-                                    Text("Oberfläche (Top): \(top?.key ?? "–") \(Int((top?.value ?? 0) * 100)) % · viel befahren: \(Int((candidate.busyRoadShare ?? 0) * 100)) %")
+                                    let sideText = candidate.sideRoadShare.map {
+                                        " · Neben-/Fußwege: \(Int($0 * 100)) %"
+                                    } ?? ""
+                                    Text("Oberfläche (Top): \(top?.key ?? "–") \(Int((top?.value ?? 0) * 100)) % · viel befahren: \(Int((candidate.busyRoadShare ?? 0) * 100)) %\(sideText)")
                                         .font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
@@ -392,7 +396,10 @@ struct ContentView: View {
         isGenerating = true
         defer { isGenerating = false }
         generationFailed = false
-        let provider = OSRMRoutingProvider()
+        let provider = OSRMRoutingProvider(
+            preferSideRoads: true,
+            avoidBusyRoads: settingsStore.avoidBusyRoads
+        )
         let request = RouteRequest(
             start: start,
             targetDistanceMeters: settingsStore.targetKm * 1000,
@@ -476,7 +483,7 @@ struct ContentView: View {
         }
         // Über dem Budget oder ohne Höhen Daten wird nicht als passende
         // Route angezeigt. Die Suche versucht vorher weitere Richtungen.
-        results = Array(ranked.filter(elevationOK).prefix(3))
+        results = Array(ranked.filter { elevationOK($0) && $0.hasTargetDistance(for: request) }.prefix(3))
         generationFailed = results.isEmpty
         let summary = makeDiagnosticSummary(diagnostics, resultCount: results.count)
         lastDiagnosticSummary = summary
@@ -531,8 +538,18 @@ struct ContentView: View {
         for request: RouteRequest,
         diagnostics: RouteDiagnostics? = nil
     ) -> [RouteCandidate] {
-        guard request.routeKind == .loopNoTurnaround else { return candidates }
         return candidates.filter { candidate in
+            let distanceValid = candidate.hasTargetDistance(for: request)
+            if !distanceValid {
+                diagnostics?.record(.distance, "final_distance_outside_tolerance", fields: [
+                    "length_m": String(format: "%.2f", candidate.distanceMeters),
+                    "target_m": String(format: "%.2f", request.targetDistanceMeters),
+                    "error_m": String(format: "%.2f", abs(candidate.distanceMeters - request.targetDistanceMeters)),
+                    "tolerance_m": String(format: "%.2f", request.toleranceMeters)
+                ])
+                return false
+            }
+            guard request.routeKind == .loopNoTurnaround else { return true }
             let valid = candidate.isValidLoop(for: request)
             if !valid {
                 var fields: [String: String] = [

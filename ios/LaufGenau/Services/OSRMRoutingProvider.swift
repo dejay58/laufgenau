@@ -8,7 +8,28 @@ import Foundation
 struct OSRMRoutingProvider: RoutingProvider {
     var baseURL = "https://routing.openstreetmap.de/routed-foot/route/v1/driving"
     var heightURL = "https://valhalla1.openstreetmap.de/height"
+    var valhallaRouteURL = "https://valhalla1.openstreetmap.de/route"
     var maxRetries = 2
+    /// Fußgänger-Costing bevorzugt Footways/Sidewalks und damit möglichst
+    /// Seitenstraßen. Bei false bleibt das bisherige OSRM-Routing aktiv.
+    var preferSideRoads = false
+    var avoidBusyRoads = false
+
+    init(
+        baseURL: String = "https://routing.openstreetmap.de/routed-foot/route/v1/driving",
+        heightURL: String = "https://valhalla1.openstreetmap.de/height",
+        valhallaRouteURL: String = "https://valhalla1.openstreetmap.de/route",
+        maxRetries: Int = 2,
+        preferSideRoads: Bool = false,
+        avoidBusyRoads: Bool = false
+    ) {
+        self.baseURL = baseURL
+        self.heightURL = heightURL
+        self.valhallaRouteURL = valhallaRouteURL
+        self.maxRetries = maxRetries
+        self.preferSideRoads = preferSideRoads
+        self.avoidBusyRoads = avoidBusyRoads
+    }
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
@@ -65,6 +86,9 @@ struct OSRMRoutingProvider: RoutingProvider {
     }
 
     func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+        if preferSideRoads || avoidBusyRoads {
+            return try await valhallaRoute(through: waypoints)
+        }
         let coords = waypoints.map { "\($0.longitude),\($0.latitude)" }.joined(separator: ";")
         guard let url = URL(string: "\(baseURL)/\(coords)?overview=full&steps=false&geometries=geojson") else {
             throw RoutingError.badURL
@@ -73,6 +97,93 @@ struct OSRMRoutingProvider: RoutingProvider {
         let decoded = try JSONDecoder().decode(OSRMResponse.self, from: data)
         guard decoded.code == "Ok", let route = decoded.routes.first else { throw RoutingError.noRoute }
         return route.geometry.coordinates.map { GeoPoint(latitude: $0[1], longitude: $0[0]) }
+    }
+
+    private struct ValhallaRouteRequest: Encodable {
+        struct Location: Encodable { var lat: Double; var lon: Double }
+        struct PedestrianOptions: Encodable {
+            var walkway_factor: Double
+            var sidewalk_factor: Double
+            var alley_factor: Double
+            var driveway_factor: Double
+        }
+        struct CostingOptions: Encodable { var pedestrian: PedestrianOptions }
+        var locations: [Location]
+        var costing: String
+        var costing_options: CostingOptions
+        var format: String
+    }
+
+    private struct ValhallaRouteResponse: Decodable {
+        struct Route: Decodable { var geometry: String }
+        var code: String
+        var routes: [Route]
+    }
+
+    /// Valhalla liefert bei format=osrm eine Polyline mit Precision 6.
+    /// So kann derselbe RoutingProvider Höhen- und Routing-Aufrufe nutzen.
+    private func valhallaRoute(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+        guard waypoints.count >= 2, let url = URL(string: valhallaRouteURL) else {
+            throw RoutingError.badURL
+        }
+        let options = ValhallaRouteRequest.PedestrianOptions(
+            walkway_factor: preferSideRoads ? 0.5 : 1.0,
+            sidewalk_factor: preferSideRoads ? 0.5 : 1.0,
+            alley_factor: preferSideRoads ? 0.8 : 2.0,
+            driveway_factor: avoidBusyRoads ? 3.0 : 5.0
+        )
+        let body = ValhallaRouteRequest(
+            locations: waypoints.map { ValhallaRouteRequest.Location(lat: $0.latitude, lon: $0.longitude) },
+            costing: "pedestrian",
+            costing_options: ValhallaRouteRequest.CostingOptions(pedestrian: options),
+            format: "osrm"
+        )
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        let data = try await fetchWithRetry(request)
+        let decoded = try JSONDecoder().decode(ValhallaRouteResponse.self, from: data)
+        guard decoded.code == "Ok", let geometry = decoded.routes.first?.geometry,
+              let points = Self.decodePolyline6(geometry) else {
+            throw RoutingError.noRoute
+        }
+        return points
+    }
+
+    static func decodePolyline6(_ encoded: String) -> [GeoPoint]? {
+        let bytes = Array(encoded.utf8)
+        var index = 0
+        var latitude = 0, longitude = 0
+        var points: [GeoPoint] = []
+
+        func readDelta() -> Int? {
+            var result = 0, shift = 0
+            while index < bytes.count {
+                let byte = Int(bytes[index]) - 63
+                index += 1
+                guard byte >= 0 else { return nil }
+                result += (byte & 31) << shift
+                shift += 5
+                if byte < 32 {
+                    let magnitude = result >> 1
+                    return (result & 1) == 1 ? -magnitude : magnitude
+                }
+                guard shift <= 60 else { return nil }
+            }
+            return nil
+        }
+
+        while index < bytes.count {
+            guard let deltaLatitude = readDelta(), let deltaLongitude = readDelta() else { return nil }
+            latitude += deltaLatitude
+            longitude += deltaLongitude
+            points.append(GeoPoint(
+                latitude: Double(latitude) / 1_000_000,
+                longitude: Double(longitude) / 1_000_000
+            ))
+        }
+        return points.count > 1 ? points : nil
     }
 
     private struct HeightRequest: Encodable {

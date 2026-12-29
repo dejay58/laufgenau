@@ -21,8 +21,8 @@ final class LaufGenauTests: XCTestCase {
         }
     }
 
-    /// Immer eine zu lange, aber gültig geschlossen Route: Der Generator muss
-    /// weiterhin den besten Kandidaten zurückgeben können.
+    /// Immer eine zu lange, geschlossen geroutete Route: Der Generator muss
+    /// sie symmetrisch auf den harten Zielkorridor kürzen können.
     private struct FixedLongRouteProvider: RoutingProvider {
         func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
             guard let first = waypoints.first, let last = waypoints.last else { return [] }
@@ -184,7 +184,7 @@ final class LaufGenauTests: XCTestCase {
         }
     }
 
-    func testOutAndBackKeepsBestCandidateWhenCalibrationDoesNotConverge() async {
+    func testOutAndBackTrimsLongRouteToTargetDistance() async {
         let start = GeoPoint(latitude: 0, longitude: 0)
         let request = RouteRequest(
             start: start, targetDistanceMeters: 2000,
@@ -197,6 +197,7 @@ final class LaufGenauTests: XCTestCase {
         if let route {
             XCTAssertEqual(route.first, start)
             XCTAssertEqual(route.last, start)
+            XCTAssertLessThanOrEqual(abs(polylineLengthMeters(route) - 2000), 100)
         }
     }
 
@@ -227,6 +228,56 @@ final class LaufGenauTests: XCTestCase {
         let loop = await RouteGenerator(provider: HigherVertexShapeProvider())
             .generateLoop(for: request, headingDegrees: 30)
         XCTAssertNotNil(loop)
+    }
+
+    func testValhallaPolyline6Decoder() {
+        let points = OSRMRoutingProvider.decodePolyline6("_do}zA_vjg^smT_pR[o}@")
+        XCTAssertEqual(points?.count, 3)
+        XCTAssertEqual(points?.first?.latitude, 48.21, accuracy: 0.000001)
+        XCTAssertEqual(points?.first?.longitude, 16.39, accuracy: 0.000001)
+        XCTAssertEqual(points?.last?.latitude, 48.221, accuracy: 0.000001)
+        XCTAssertEqual(points?.last?.longitude, 16.401, accuracy: 0.000001)
+    }
+
+    func testDistanceToleranceIsCappedAtOneHundredMeters() {
+        let request = RouteRequest(
+            start: GeoPoint(latitude: 48.2, longitude: 16.37),
+            targetDistanceMeters: 5000,
+            maxElevationGainMeters: 50,
+            maxElevationRangeMeters: 50,
+            surface: .mixed,
+            trafficAvoidance: 1
+        )
+        XCTAssertEqual(request.toleranceMeters, 100)
+        XCTAssertTrue(request.avoidBusyRoads)
+    }
+
+    func testTraceAnalysisListsCrossingsInRouteOrder() {
+        let edges = [
+            TraceAttributeScorer.Edge(
+                surface: "paved", roadClass: "residential", use: "road", names: ["Nebenstraße"],
+                beginShapeIndex: 0, endShapeIndex: 1
+            ),
+            TraceAttributeScorer.Edge(
+                surface: "paved", roadClass: "secondary", use: "pedestrian_crossing", names: ["Hauptstraße"],
+                beginShapeIndex: 1, endShapeIndex: 2
+            ),
+            TraceAttributeScorer.Edge(
+                surface: "compacted", roadClass: "track", use: "footway", names: nil,
+                beginShapeIndex: 2, endShapeIndex: 3
+            )
+        ]
+        let result = TraceAttributeScorer.aggregateAnalysis(
+            edges: edges,
+            lengths: [1, 1, 1, 1],
+            busyRoadClasses: ["secondary"]
+        )
+        XCTAssertTrue(result.hasData)
+        XCTAssertEqual(result.crossings.count, 1)
+        XCTAssertEqual(result.crossings.first?.kindDE, "Fußgängerüberquerung")
+        XCTAssertEqual(result.crossings.first?.name, "Hauptstraße")
+        XCTAssertGreaterThan(result.sideRoad, 0)
+        XCTAssertEqual(result.busy, 1.0 / 3.0, accuracy: 0.001)
     }
 
     func testRemainingTextGerman() {

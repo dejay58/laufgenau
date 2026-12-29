@@ -46,6 +46,23 @@ enum RouteKind: String, CaseIterable, Sendable {
     }
 }
 
+/// Eine von OSM/Valhalla erkannte Fahrbahnüberquerung entlang der Route.
+/// Die Distanz wird ab Start angegeben; Koordinaten werden bewusst nicht
+/// in Diagnose-Logs oder Favoriten dupliziert.
+struct RouteCrossing: Codable, Equatable, Sendable {
+    var distanceAlongMeters: Double
+    var kindDE: String
+    var detailDE: String
+    var name: String?
+
+    init(distanceAlongMeters: Double, kindDE: String, detailDE: String, name: String? = nil) {
+        self.distanceAlongMeters = distanceAlongMeters
+        self.kindDE = kindDE
+        self.detailDE = detailDE
+        self.name = name
+    }
+}
+
 /// Was der Nutzer möchte: Distanz + Höhengrenze + Präferenzen.
 struct RouteRequest: Sendable {
     var start: GeoPoint
@@ -53,8 +70,16 @@ struct RouteRequest: Sendable {
     var maxElevationGainMeters: Double        // Gesamtanstieg, z. B. 50
     var maxElevationRangeMeters: Double       // Höchster–tiefster Punkt, z. B. 50
     var surface: SurfacePreset
-    var trafficAvoidance: Double              // 0 = egal, 1 = viel befahrene Straßen stark meiden (weich)
-    var toleranceFraction: Double = 0.005     // ±0,5 % um die Zieldistanz
+    /// Interner Kompatibilitätswert: 0 = aus, ab 0,5 = viel befahrene
+    /// Straßen meiden. Die UI verwendet seit dem Schalter ausschließlich Bool.
+    var trafficAvoidance: Double
+    var avoidBusyRoads: Bool { trafficAvoidance >= 0.5 }
+    /// Höchstens ±100 m; kurze Strecken erhalten einen engen Mindestkorridor.
+    /// Der Standardkorridor ist 2 %, aber nie mehr als 100 m.
+    var toleranceFraction: Double = 0.02
+    var toleranceMeters: Double {
+        min(100, max(25, targetDistanceMeters * toleranceFraction))
+    }
     var routeKind: RouteKind = .loopNoTurnaround
     /// Korrelations-ID für die Diagnose; enthält keine geographischen Daten.
     var diagnosticID: String
@@ -62,7 +87,6 @@ struct RouteRequest: Sendable {
     /// 0 bedeutet: zurück zum Start; 300 erlaubt z. B. ein Ende 300 m davor.
     var loopEndToleranceMeters: Double = 0
 
-    var toleranceMeters: Double { targetDistanceMeters * toleranceFraction }
     /// Kleine Routing-/GPS-Toleranz verhindert falsche Ablehnungen, wenn
     /// OSRM denselben Start- und Zielpunkt minimal unterschiedlich snapt.
     var effectiveLoopEndToleranceMeters: Double { max(loopEndToleranceMeters, 35) }
@@ -74,7 +98,7 @@ struct RouteRequest: Sendable {
         maxElevationRangeMeters: Double,
         surface: SurfacePreset,
         trafficAvoidance: Double,
-        toleranceFraction: Double = 0.005,
+        toleranceFraction: Double = 0.02,
         routeKind: RouteKind = .loopNoTurnaround,
         loopEndToleranceMeters: Double = 0,
         diagnosticID: String = UUID().uuidString
@@ -113,6 +137,9 @@ struct RouteCandidate: Sendable {
     var elevationRangeMeters: Double
     var surfaceShares: [String: Double]?        // asphalt/compacted/dirt/unbekannt (0…1)
     var busyRoadShare: Double?                  // Anteil auf stark befahrenen Straßen (0…1)
+    var sideRoadShare: Double? = nil            // Anteil an Neben-/Fußwegen (0…1)
+    /// nil = Trace-Daten nicht verfügbar; [] = geprüft, keine Überquerung erkannt.
+    var crossings: [RouteCrossing]? = nil
     var maneuvers: [Maneuver]
     var routeKind: RouteKind = .loopNoTurnaround
     var loopAnalysis: LoopAnalysis = LoopAnalysis()
@@ -127,6 +154,10 @@ struct RouteCandidate: Sendable {
     /// Werte sind daher nicht als „flach“ zu interpretieren.
     var hasElevationData: Bool {
         elevationGainMeters >= 0 && elevationRangeMeters >= 0
+    }
+
+    func hasTargetDistance(for request: RouteRequest) -> Bool {
+        abs(distanceMeters - request.targetDistanceMeters) <= request.toleranceMeters
     }
 
     /// Strikte Prüfung für die Einstellung „Echte Runde“. Ein Kandidat mit

@@ -34,12 +34,13 @@ final class DiagnosticSettingsStore: ObservableObject {
     private let keychainService = "com.laufgenau.app.diagnostics"
     private let keychainUsernameAccount = "ftp-username"
     private let keychainPasswordAccount = "ftp-password"
+    static let defaultRemoteDirectory = "/RunningMaps/diagnose/"
 
     @Published var host = ""
     @Published var port = 21
     @Published var username = ""
     @Published var password = ""
-    @Published var remoteDirectory = "/RunningMaps/"
+    @Published var remoteDirectory = defaultRemoteDirectory
     @Published var useFTPS = true
     @Published var automaticUpload = false
     @Published var intervalMinutes = 15
@@ -68,7 +69,12 @@ final class DiagnosticSettingsStore: ObservableObject {
            let stored = try? JSONDecoder().decode(StoredSettings.self, from: data) {
             host = stored.host
             port = min(65_535, max(1, stored.port))
-            remoteDirectory = stored.remoteDirectory
+            let normalizedDirectory = stored.remoteDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Build 8 noch den alten Hauptordner gespeichert. Diagnose-Dateien
+            // gehören seit diesem Fix in einen eigenen, klar trenbaren Ordner.
+            remoteDirectory = normalizedDirectory.isEmpty || normalizedDirectory == "/RunningMaps/"
+                ? Self.defaultRemoteDirectory
+                : normalizedDirectory
             useFTPS = stored.useFTPS
             automaticUpload = stored.automaticUpload
             intervalMinutes = min(1_440, max(1, stored.intervalMinutes))

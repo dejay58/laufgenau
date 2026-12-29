@@ -11,6 +11,8 @@ struct SavedRoute: Codable, Identifiable, Equatable {
     var elevationRangeMeters: Double
     var surfaceShares: [String: Double]?
     var busyRoadShare: Double?
+    var sideRoadShare: Double?
+    var crossings: [RouteCrossing]?
     var routeKindRaw: String
 
     var routeKind: RouteKind {
@@ -32,6 +34,8 @@ struct SavedRoute: Codable, Identifiable, Equatable {
         self.elevationRangeMeters = candidate.elevationRangeMeters
         self.surfaceShares = candidate.surfaceShares
         self.busyRoadShare = candidate.busyRoadShare
+        self.sideRoadShare = candidate.sideRoadShare
+        self.crossings = candidate.crossings
         self.routeKindRaw = candidate.routeKind.rawValue
     }
 
@@ -46,6 +50,8 @@ struct SavedRoute: Codable, Identifiable, Equatable {
             elevationRangeMeters: elevationRangeMeters,
             surfaceShares: surfaceShares,
             busyRoadShare: busyRoadShare,
+            sideRoadShare: sideRoadShare,
+            crossings: crossings,
             maneuvers: maneuvers,
             routeKind: routeKind,
             loopAnalysis: loopAnalysis

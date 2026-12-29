@@ -12,10 +12,11 @@ name: iOS CI → TestFlight
 # Es reicht, wenn ein Bein erfolgreich durchläuft. macos-14 ist retired.
 # Öffentliches Repo: Standard-Runner-Minuten sind für Public Repos kostenlos.
 #
-# Ablauf: Push auf main → Build-Matrix (Compile + Tests, ohne Signierung).
-#         Manuell (workflow_dispatch, upload=true) → zusätzlich Upload-Job
-#         (eigener Runner, nur interne TestFlight-Gruppe — kein External
-#         Review, keine Veröffentlichung).
+# Ablauf: Push auf main → Build-Matrix (Compile + Tests, ohne Signierung)
+#         und separater Upload-Runner (Compile + Tests + interner Upload).
+#         Manuell (workflow_dispatch, upload=true) bleibt zusätzlich möglich.
+#         Nur interne TestFlight-Gruppe — kein External Review, keine
+#         Veröffentlichung.
 # Secrets: siehe docs/GITHUB_SETUP.md.
 
 on:
@@ -43,7 +44,10 @@ jobs:
 
   upload:
     name: TestFlight-Upload (intern)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight }}
+    # Auf main wird jeder neu gebaute Stand automatisch übergeben. Der separate
+    # Runner führt Compile + Tests selbst aus und ist nicht von ausgelasteten
+    # Matrix-Runnern abhängig.
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload_testflight) }}
     runs-on: macos-26-intel
     timeout-minutes: 60
     env:
@@ -55,18 +59,9 @@ jobs:
       ASC_API_KEY_PEM: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
     steps:
       - uses: actions/checkout@v4
-      - name: Xcode-Version wählen
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-      - name: XcodeGen installieren
-        run: scripts/install-xcodegen.sh
-      - name: FTPS-Abhängigkeit für vorhandene Toolchain vorbereiten
-        run: scripts/prepare-ftp-client.sh
-      - name: Projekt generieren
-        run: |
-          export PATH="${RUNNER_TEMP}/runningmaps-xcodegen/xcodegen/bin:$PATH"
-          cd ios && xcodegen generate
+      # Composite.Action: XcodeGen, FTPS-Paket, Compile-Check und Unit-Tests.
+      # Nur wenn diese Steps erfolgreich sind, folgt der signierte Upload.
+      - uses: ./.github/actions/build-app
       - name: Archiv bauen + zu TestFlight hochladen
         run: |
           set -euo pipefail
@@ -118,3 +113,11 @@ jobs:
           PYEOF
           command -v fastlane >/dev/null 2>&1 || gem install fastlane -N
           fastlane pilot upload --ipa "$RUNNER_TEMP/export/LaufGenau.ipa" --api_key_path "$TMP/api_key.json" --skip_waiting_for_build_processing
+      - name: TestFlight-Status prüfen und interne Gruppe zuweisen
+        env:
+          ASC_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_API_KEY_PEM: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          python3 -m pip install --user --quiet PyJWT requests
+          python3 scripts/finalize-testflight.py

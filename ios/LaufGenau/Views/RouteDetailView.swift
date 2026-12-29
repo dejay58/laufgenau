@@ -39,6 +39,7 @@ struct RouteDetailView: View {
 
                 statsGrid
                 elevationProfile
+                crossingList
                 editorControls
 
                 if let error = model.errorText {
@@ -204,6 +205,9 @@ struct RouteDetailView: View {
                             low, high, high - low))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                Text("Die Spannweite ist die Differenz zwischen höchstem und tiefstem Punkt auf dieser Route – nicht die Straßenbreite und nicht die Routelänge.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             } else if model.isLoadingElevation {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -212,6 +216,43 @@ struct RouteDetailView: View {
                 }
             } else {
                 Text("Höhenprofil nicht verfügbar (DEM-Abruf fehlgeschlagen).")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Fahrbahnüberquerungen
+
+    private var crossingList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Fahrbahnüberquerungen")
+                .font(.headline)
+            if let crossings = model.candidate.crossings {
+                Text("\(crossings.count) erkannt · in Reihenfolge ab Start")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if crossings.isEmpty {
+                    Text("Keine Überquerung von den verfügbaren OSM/Valhalla-Daten erkannt. Nicht erfasste Markierungen können fehlen.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(crossings.enumerated()), id: \.offset) { index, crossing in
+                        let nameSuffix = crossing.name.map { " · \($0)" } ?? ""
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(index + 1). \(crossing.kindDE)\(nameSuffix)")
+                                .font(.subheadline)
+                            Text(String(format: "ab Start ~%.0f m", crossing.distanceAlongMeters))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(crossing.detailDE)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } else {
+                Text("Überquerungen sind derzeit unbekannt, weil die OSM/Valhalla-Attribute nicht verfügbar sind.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -354,13 +395,17 @@ final class RouteDetailModel: ObservableObject {
 
     let request: RouteRequest
     private let original: RouteCandidate
-    private let provider = OSRMRoutingProvider()
+    private let provider: OSRMRoutingProvider
     private var dragIndex: Int?
 
     init(candidate: RouteCandidate, request: RouteRequest) {
         self.candidate = candidate
         self.original = candidate
         self.request = request
+        self.provider = OSRMRoutingProvider(
+            preferSideRoads: true,
+            avoidBusyRoads: request.avoidBusyRoads
+        )
         self.waypoints = Self.deriveWaypoints(from: candidate.polyline)
     }
 
@@ -472,8 +517,15 @@ final class RouteDetailModel: ObservableObject {
                 bestWaypoints = waypoints
             }
         }
-        candidate = bestCandidate
-        waypoints = bestWaypoints
+        if bestError <= request.toleranceMeters {
+            candidate = bestCandidate
+            waypoints = bestWaypoints
+            errorText = nil
+        } else {
+            candidate = original
+            waypoints = Self.deriveWaypoints(from: original.polyline)
+            errorText = "Die Ziel-Distanz konnte nicht innerhalb von höchstens ±100 m erreicht werden. Die vorherige Route bleibt erhalten."
+        }
         selectedWaypoint = nil
     }
 
@@ -496,6 +548,11 @@ final class RouteDetailModel: ObservableObject {
             let routed = try await provider.route(through: [start] + waypoints + [endpoint])
             let scorer = RouteScorer(provider: provider)
             let revised = await scorer.score(polyline: routed, for: request)
+            if !revised.hasTargetDistance(for: request) {
+                waypoints = Self.deriveWaypoints(from: candidate.polyline)
+                errorText = "Diese Änderung läge außerhalb des Zielkorridors von höchstens ±100 m. Die vorherige Route bleibt erhalten."
+                return
+            }
             if request.routeKind == .loopNoTurnaround && !revised.isValidLoop(for: request) {
                 waypoints = Self.deriveWaypoints(from: candidate.polyline)
                 errorText = "Diese Änderung würde die Runde ungültig machen (wiederholte Straße, Kehrtwendung oder zu großer Endabstand). Die vorherige Route bleibt erhalten."

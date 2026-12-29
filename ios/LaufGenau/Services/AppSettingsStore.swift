@@ -24,7 +24,13 @@ final class AppSettingsStore: ObservableObject {
     @Published var targetKm: Double = 5.0 { didSet { persist() } }
     @Published var maxElevationMeters: Double = 50 { didSet { persist() } }
     @Published var surface: SurfacePreset = .unpavedPreferred { didSet { persist() } }
-    @Published var trafficAvoidance: Double = 0.7 { didSet { persist() } }
+    /// Schalter statt Regler: Ein/Aus für viel befahrene Straßen.
+    @Published var avoidBusyRoads: Bool = true { didSet { persist() } }
+    /// Kompatibilität für bestehende RouteRequest-Aufrufe und alte Einstellungen.
+    var trafficAvoidance: Double {
+        get { avoidBusyRoads ? 1 : 0 }
+        set { avoidBusyRoads = newValue >= 0.5 }
+    }
     @Published var routeKind: RouteKind = .loopNoTurnaround { didSet { persist() } }
     /// 0 = zurück zum Start; bis 1000 m darf das Ende vom Start entfernt sein.
     @Published var loopEndToleranceMeters: Double = 300 { didSet { persist() } }
@@ -38,7 +44,8 @@ final class AppSettingsStore: ObservableObject {
         targetKm = min(30, max(1, stored.targetKm))
         maxElevationMeters = min(300, max(0, stored.maxElevationMeters))
         surface = SurfacePreset(rawValue: stored.surfaceRaw) ?? .unpavedPreferred
-        trafficAvoidance = min(1, max(0, stored.trafficAvoidance))
+        // Alte Speicherung 0…1 wird beim ersten Start auf den Schalter migriert.
+        avoidBusyRoads = min(1, max(0, stored.trafficAvoidance)) >= 0.5
         routeKind = RouteKind(rawValue: stored.routeKindRaw) ?? .loopNoTurnaround
         loopEndToleranceMeters = min(1000, max(0, stored.loopEndToleranceMeters))
         mapStyle = MapStyle(rawValue: stored.mapStyleRaw) ?? .standard
