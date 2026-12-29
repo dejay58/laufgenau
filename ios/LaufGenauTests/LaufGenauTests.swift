@@ -93,6 +93,19 @@ final class LaufGenauTests: XCTestCase {
         }
     }
 
+    /// Gibt für Generator-Tests immer dieselbe Rohroute mit einem exact
+    /// wiederholten Detour zurück.
+    private struct FixedLoopProvider: RoutingProvider {
+        let points: [GeoPoint]
+
+        func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+            points
+        }
+        func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
+            Array(repeating: 0, count: max(1, polyline.count))
+        }
+    }
+
     // MARK: Tests
 
     func testHaversineOneDegreeLatitude() {
@@ -506,6 +519,110 @@ final class LaufGenauTests: XCTestCase {
         let analysis = LoopAnalyzer.analyze(polyline: points)
         XCTAssertFalse(analysis.isSimpleLoop)
         XCTAssertGreaterThan(analysis.repeatedEdgeCount, 0)
+    }
+
+    func testRouteSimplifierRemovesDetourUsingOnlyOriginalEdges() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let start = origin
+        let a = offset(origin, eastMeters: 100, northMeters: 0)
+        let b = offset(origin, eastMeters: 100, northMeters: 100)
+        let c = offset(origin, eastMeters: 0, northMeters: 100)
+        let detour = offset(origin, eastMeters: 150, northMeters: 50)
+        let raw = [start, a, b, detour, b, c, start]
+        let expected = [start, a, b, c, start]
+
+        let candidates = RouteSimplifier.simplifiedCandidates(from: raw)
+        XCTAssertTrue(candidates.contains { $0.polyline == expected })
+        for candidate in candidates {
+            XCTAssertTrue(RouteSimplifier.containsOnlyOriginalEdges(raw, candidate.polyline))
+        }
+        guard let simplified = candidates.first(where: { $0.polyline == expected }) else {
+            XCTFail("Die einfache Dreiecks-Schleife wurde nicht gefunden")
+            return
+        }
+        XCTAssertTrue(LoopAnalyzer.analyze(polyline: simplified.polyline).isSimpleLoop)
+        XCTAssertFalse(ManeuverExtractor.extract(from: simplified.polyline)
+            .contains { $0.kind == .uTurn })
+        XCTAssertFalse(LoopAnalyzer.analyze(polyline: raw).isSimpleLoop)
+    }
+
+    func testRouteSimplifierFindsExactClosedLoopWithZeroTolerance() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let a = offset(origin, eastMeters: 100, northMeters: 0)
+        let b = offset(origin, eastMeters: 100, northMeters: 100)
+        let c = offset(origin, eastMeters: 0, northMeters: 100)
+        let raw = [origin, a, b, c, origin]
+        let candidates = RouteSimplifier.simplifiedCandidates(
+            from: raw,
+            endpointToleranceMeters: 0
+        )
+        XCTAssertTrue(candidates.contains {
+            $0.kind == .closed && $0.polyline == raw
+        })
+    }
+
+    func testRouteSimplifierRejectsThreePointOutAndBack() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let far = offset(origin, eastMeters: 200, northMeters: 0)
+        let raw = [origin, far, origin]
+        let candidates = RouteSimplifier.simplifiedCandidates(from: raw)
+        XCTAssertTrue(candidates.isEmpty)
+        XCTAssertFalse(LoopAnalyzer.analyze(polyline: raw).isSimpleLoop)
+    }
+
+    func testRouteSimplifierKeepsNearStartEndpointAndRejectsOutAndBack() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let a = offset(origin, eastMeters: 100, northMeters: 0)
+        let b = offset(origin, eastMeters: 100, northMeters: 100)
+        let c = offset(origin, eastMeters: 0, northMeters: 100)
+        let detour = offset(origin, eastMeters: 150, northMeters: 50)
+        let nearStart = GeoPoint(latitude: origin.latitude + 0.000001, longitude: origin.longitude)
+        let raw = [origin, a, b, detour, b, c, nearStart]
+        let candidates = RouteSimplifier.simplifiedCandidates(from: raw, endpointToleranceMeters: 5)
+
+        XCTAssertTrue(candidates.contains {
+            $0.polyline.last == nearStart && $0.polyline.count >= 4
+        })
+        for candidate in candidates {
+            XCTAssertTrue(RouteSimplifier.containsOnlyOriginalEdges(raw, candidate.polyline))
+            XCTAssertLessThanOrEqual(
+                haversineMeters(candidate.polyline.first!, candidate.polyline.last!),
+                5,
+                accuracy: 0.01
+            )
+        }
+
+        let outAndBack = [origin, a, offset(origin, eastMeters: 200, northMeters: 0), a, origin]
+        XCTAssertFalse(LoopAnalyzer.analyze(polyline: outAndBack).isSimpleLoop)
+        XCTAssertTrue(RouteSimplifier.simplifiedCandidates(from: outAndBack).allSatisfy {
+            !LoopAnalyzer.analyze(polyline: $0.polyline).isSimpleLoop
+        })
+    }
+
+    func testLoopGeneratorReturnsSimplifiedValidLoop() async {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let a = offset(origin, eastMeters: 100, northMeters: 0)
+        let b = offset(origin, eastMeters: 100, northMeters: 100)
+        let c = offset(origin, eastMeters: 0, northMeters: 100)
+        let detour = offset(origin, eastMeters: 150, northMeters: 50)
+        let raw = [origin, a, b, detour, b, c, origin]
+        let expected = [origin, a, b, c, origin]
+        let request = RouteRequest(
+            start: origin,
+            targetDistanceMeters: polylineLengthMeters(expected),
+            maxElevationGainMeters: 50,
+            maxElevationRangeMeters: 50,
+            surface: .mixed,
+            trafficAvoidance: 0,
+            routeKind: .loopNoTurnaround,
+            loopEndToleranceMeters: 0
+        )
+        let route = await RouteGenerator(provider: FixedLoopProvider(points: raw))
+            .generateLoop(for: request, headingDegrees: 30)
+
+        XCTAssertEqual(route, expected)
+        XCTAssertTrue(LoopAnalyzer.analyze(polyline: route ?? []).isSimpleLoop)
+        XCTAssertFalse((route ?? []).isEmpty)
     }
 
     func testRouteDiagnosticsKeepFailureCategoriesSeparate() {

@@ -421,6 +421,10 @@ struct ContentView: View {
             "end_gap_limit_m": String(format: "%.2f", request.loopEndToleranceMeters)
         ])
         var generator = RouteGenerator(provider: provider)
+        // Valhalla bleibt der erste Versuch. OSRM ist ein zusätzlicher
+        // Rundkurs-Weg; die lokale Geometrieprüfung entscheidet zwischen
+        // beiden, statt einen serverseitig fehlerfreien Lauf zu akzeptieren.
+        generator.loopRoutingFlavors = [.valhalla, .osrm]
         generator.diagnostics = diagnostics
         var scorer = RouteScorer(provider: provider)
         scorer.diagnostics = diagnostics

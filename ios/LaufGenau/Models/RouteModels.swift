@@ -1,7 +1,7 @@
 import Foundation
 
 /// Ein geographischer Punkt (WGS84).
-struct GeoPoint: Codable, Equatable, Sendable {
+struct GeoPoint: Codable, Equatable, Hashable, Sendable {
     var latitude: Double
     var longitude: Double
 }

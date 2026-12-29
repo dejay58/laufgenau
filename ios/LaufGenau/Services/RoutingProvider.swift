@@ -1,5 +1,14 @@
 import Foundation
 
+/// Explizite Routing-Implementierung für Diagnosen und Fallbacks.
+/// `automatic` behält das bisherige Provider-Verhalten bei.
+enum RoutingFlavor: String, Sendable {
+    case automatic
+    case osrm
+    case osrmContinueStraight
+    case valhalla
+}
+
 /// Routing-Schnittstelle (async — echte APIs sind Netzwerk-Calls).
 /// Dahinter später austauschbar: OSRM-Fuß (public, Default in M2),
 /// Valhalla-Public, OpenRouteService, eigener Server (ADR-001).
@@ -12,6 +21,14 @@ protocol RoutingProvider: Sendable {
     /// Weg, damit bestehende Provider und Tests unverändert funktionieren.
     func route(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint]
 
+    /// Optionale explizite Implementierungswahl. Provider ohne diese
+    /// Erweiterung verwenden weiterhin ihre bisherige Standardroute.
+    func route(
+        through waypoints: [GeoPoint],
+        throughIntermediate: Bool,
+        flavor: RoutingFlavor
+    ) async throws -> [GeoPoint]
+
     /// Höhenprofil (DEM) entlang der Polyline, m pro Punkt (gleiche Länge).
     func elevations(along polyline: [GeoPoint]) async throws -> [Double]
 }
@@ -19,6 +36,14 @@ protocol RoutingProvider: Sendable {
 extension RoutingProvider {
     func route(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint] {
         try await route(through: waypoints)
+    }
+
+    func route(
+        through waypoints: [GeoPoint],
+        throughIntermediate: Bool,
+        flavor: RoutingFlavor
+    ) async throws -> [GeoPoint] {
+        try await route(through: waypoints, throughIntermediate: throughIntermediate)
     }
 }
 

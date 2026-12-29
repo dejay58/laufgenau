@@ -86,24 +86,66 @@ struct OSRMRoutingProvider: RoutingProvider {
     }
 
     func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
-        try await route(through: waypoints, throughIntermediate: false)
+        try await route(through: waypoints, throughIntermediate: false, flavor: .automatic)
     }
 
     func route(through waypoints: [GeoPoint], throughIntermediate: Bool) async throws -> [GeoPoint] {
-        if throughIntermediate || preferSideRoads || avoidBusyRoads {
-            // OSRM kennt keinen through-Location-Type. Ein Rundkurs muss
-            // deshalb auch ohne Straßenpräferenzen Valhalla verwenden.
-            return try await valhallaRoute(through: waypoints, throughIntermediate: throughIntermediate)
+        try await route(
+            through: waypoints,
+            throughIntermediate: throughIntermediate,
+            flavor: .automatic
+        )
+    }
+
+    func route(
+        through waypoints: [GeoPoint],
+        throughIntermediate: Bool,
+        flavor: RoutingFlavor
+    ) async throws -> [GeoPoint] {
+        switch flavor {
+        case .automatic:
+            if throughIntermediate || preferSideRoads || avoidBusyRoads {
+                return try await valhallaRoute(
+                    through: waypoints,
+                    throughIntermediate: throughIntermediate
+                )
+            }
+            return try await osrmRoute(through: waypoints, continueStraight: false)
+        case .osrm:
+            return try await osrmRoute(through: waypoints, continueStraight: false)
+        case .osrmContinueStraight:
+            return try await osrmRoute(through: waypoints, continueStraight: true)
+        case .valhalla:
+            return try await valhallaRoute(
+                through: waypoints,
+                throughIntermediate: throughIntermediate
+            )
         }
-        // OSRM bleibt für gewöhnliche Routen und Out-and-back aktiv.
+    }
+
+    /// OSRM-Routing mit optionaler U-Turn-Beschränkung an Wegpunkten.
+    /// Die Rundkurs-Geometrie wird zusätzlich lokal validiert; der Server-
+    /// Parameter ersetzt diese Prüfung nicht.
+    private func osrmRoute(
+        through waypoints: [GeoPoint],
+        continueStraight: Bool
+    ) async throws -> [GeoPoint] {
+        guard waypoints.count >= 2 else { throw RoutingError.noRoute }
         let coords = waypoints.map { "\($0.longitude),\($0.latitude)" }.joined(separator: ";")
-        guard let url = URL(string: "\(baseURL)/\(coords)?overview=full&steps=false&geometries=geojson") else {
-            throw RoutingError.badURL
+        var urlString = "\(baseURL)/\(coords)?overview=full&steps=false&geometries=geojson"
+        if continueStraight {
+            urlString += "&continue_straight=true"
         }
+        guard let url = URL(string: urlString) else { throw RoutingError.badURL }
         let data = try await fetchWithRetry(URLRequest(url: url))
         let decoded = try JSONDecoder().decode(OSRMResponse.self, from: data)
-        guard decoded.code == "Ok", let route = decoded.routes.first else { throw RoutingError.noRoute }
-        return route.geometry.coordinates.map { GeoPoint(latitude: $0[1], longitude: $0[0]) }
+        guard decoded.code == "Ok", let route = decoded.routes.first,
+              route.geometry.coordinates.allSatisfy({ $0.count >= 2 }) else {
+            throw RoutingError.noRoute
+        }
+        return route.geometry.coordinates.map {
+            GeoPoint(latitude: $0[1], longitude: $0[0])
+        }
     }
 
     private struct ValhallaRouteRequest: Encodable {

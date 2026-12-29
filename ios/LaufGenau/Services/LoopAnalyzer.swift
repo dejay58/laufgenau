@@ -32,27 +32,78 @@ struct LoopAnalysis: Equatable, Sendable {
 }
 
 enum LoopAnalyzer {
+    /// Richtungsunabhängiger Schlüssel für eine exakte Routing-Kante.
+    private struct EdgeKey: Hashable {
+        let first: GeoPoint
+        let second: GeoPoint
+
+        init(_ a: GeoPoint, _ b: GeoPoint) {
+            if Self.precedes(a, b) {
+                first = a
+                second = b
+            } else {
+                first = b
+                second = a
+            }
+        }
+
+        private static func precedes(_ a: GeoPoint, _ b: GeoPoint) -> Bool {
+            if a.latitude != b.latitude { return a.latitude < b.latitude }
+            return a.longitude < b.longitude
+        }
+    }
 
     /// Prüft die Polyline auf wiederholte Abschnitte/Punkte und auf
-    /// Selbstkreuzungen. Dazu wird alle ~10 m abgetastet und in ein Raster
-    /// (~3 m) einsortiert. Das feine Raster vermeidet, dass nahe
-    /// parallele Straßen fälschlich als wiederholte Straße gelten:
-    /// - repeatedEdgeCount: Abschnitte, die im Raster mehrfach vorkommen
-    /// - revisitedCellCount: Rasterzellen, die außerhalb von Start/Ziel
-    ///   mehrfach besucht werden
-    /// - selfIntersectionCount: echte Kreuzungen nicht benachbarter Segmente
-    ///
-    /// Start und Ziel sind die einzige Ausnahme: Liegen sie in derselben
-    /// Zelle, sind zwei Endpoint-Besuche erlaubt; bei verschiedenen Zellen
-    /// bleibt jede Zelle auf einen Besuch begrenzt. Alle weiteren Besuche
-    /// derselben Zelle zählen als Wiederholung.
+    /// Selbstkreuzungen. Zusätzlich zur feinen ~3-m-Rasterprüfung werden
+    /// exakte Routing-Kanten und -Knoten gezählt. Letztere verhindern, dass
+    /// ein kurzer Hin- und Rückweg durch Resampling unbemerkt bleibt.
     static func analyze(polyline: [GeoPoint], stepMeters: Double = 10) -> LoopAnalysis {
         guard polyline.count > 1 else { return LoopAnalysis(isSimpleLoop: false) }
-        let points = resampled(polyline, stepMeters: stepMeters)
+        let significant = withoutConsecutiveDuplicates(polyline)
+        guard significant.count > 1 else {
+            return LoopAnalysis(isSimpleLoop: false)
+        }
+
+        let first = significant.first!
+        let last = significant.last!
+        let gap = haversineMeters(first, last)
+        var exactEdgeCounts: [EdgeKey: Int] = [:]
+        var exactVertexCounts: [GeoPoint: Int] = [:]
+        for index in significant.indices {
+            let point = significant[index]
+            exactVertexCounts[point, default: 0] += 1
+            if index > significant.startIndex {
+                exactEdgeCounts[EdgeKey(significant[index - 1], point), default: 0] += 1
+            }
+        }
+        let exactRepeatedEdges = exactEdgeCounts.values.reduce(0) { result, count in
+            result + max(0, count - 1)
+        }
+        let exactRevisitedVertices = exactVertexCounts.reduce(into: 0) { result, entry in
+            let allowedVisits = (entry.key == first && first == last) ? 2 : 1
+            result += max(0, entry.value - allowedVisits)
+        }
+
+        // Ein echter Rundkurs benötigt mindestens drei Eckpunkte und drei
+        // Segmente. particularly ein Start → weit weg → Start-Weg mit nur
+        // zwei verschiedenen Punkten ist keine Schleife.
+        guard significant.count >= 4, Set(significant).count >= 3 else {
+            return LoopAnalysis(
+                repeatedEdgeCount: exactRepeatedEdges,
+                revisitedCellCount: exactRevisitedVertices,
+                isSimpleLoop: false,
+                startEndGapMeters: gap,
+                selfIntersectionCount: 0
+            )
+        }
+
+        let points = resampled(significant, stepMeters: stepMeters)
         guard points.count > 2 else {
             return LoopAnalysis(
+                repeatedEdgeCount: exactRepeatedEdges,
+                revisitedCellCount: exactRevisitedVertices,
                 isSimpleLoop: false,
-                startEndGapMeters: haversineMeters(polyline.first!, polyline.last!)
+                startEndGapMeters: gap
             )
         }
 
@@ -72,16 +123,11 @@ enum LoopAnalyzer {
             }
         }
 
-        var revisitedCellCount = 0
+        var gridRevisitedCells = 0
         for (key, count) in runs {
             // Start und Ziel sind die einzigen erlaubten Doppelbesuche.
-            // Sind beide in derselben Zelle, sind zwei Besuche erlaubt.
-            // Normal darf jede Zelle einmal besucht werden. Nur wenn
-            // Start und Ziel in derselben Zelle liegen, sind zwei
-            // Endpoint-Besuche erlaubt; bei verschiedenen Zellen bleibt
-            // die erlaubte Anzahl jeweils eins.
             let allowedVisits = (key == firstCell && firstCell == lastCell) ? 2 : 1
-            revisitedCellCount += max(0, count - allowedVisits)
+            gridRevisitedCells += max(0, count - allowedVisits)
         }
 
         var edgeCounts: [String: Int] = [:]
@@ -92,17 +138,53 @@ enum LoopAnalyzer {
             let key = a < b ? "\(a)|\(b)" : "\(b)|\(a)"
             edgeCounts[key, default: 0] += 1
         }
-        let repeatedEdgeCount = edgeCounts.values.reduce(0) { $0 + max(0, $1 - 1) }
-
-        let gap = haversineMeters(points.first!, points.last!)
+        let gridRepeatedEdges = edgeCounts.values.reduce(0) { $0 + max(0, $1 - 1) }
         let intersections = selfIntersections(of: points)
+        let repeatedEdgeCount = max(exactRepeatedEdges, gridRepeatedEdges)
+        let revisitedCellCount = max(exactRevisitedVertices, gridRevisitedCells)
+        let area = absoluteArea(significant)
+        let degenerate = area < 1.0
         return LoopAnalysis(
             repeatedEdgeCount: repeatedEdgeCount,
             revisitedCellCount: revisitedCellCount,
-            isSimpleLoop: repeatedEdgeCount == 0 && revisitedCellCount == 0 && intersections == 0,
+            isSimpleLoop: repeatedEdgeCount == 0 && revisitedCellCount == 0
+                && intersections == 0 && !degenerate,
             startEndGapMeters: gap,
             selfIntersectionCount: intersections
         )
+    }
+
+    /// Entfernt nur aufeinanderfolgende identische Punkte. Diese liefern
+    /// keine Strecke und dürfen keine Wiederholungsmeldung auslösen.
+    private static func withoutConsecutiveDuplicates(_ polyline: [GeoPoint]) -> [GeoPoint] {
+        var result: [GeoPoint] = []
+        for point in polyline where result.last != point {
+            result.append(point)
+        }
+        return result
+    }
+
+    /// Absoluter Flächeninhalt in lokalem Meter-System. Eine kollineare
+    /// Hin- und Rückbewegung hat keinen meaningful Rundkurs-Flächeninhalt.
+    private static func absoluteArea(_ points: [GeoPoint]) -> Double {
+        guard points.count >= 3 else { return 0 }
+        let origin = points[0]
+        let metersPerDegreeLatitude = 111_320.0
+        let metersPerDegreeLongitude = 111_320.0 * cos(origin.latitude * .pi / 180)
+        guard abs(metersPerDegreeLongitude) > 0.0001 else { return 0 }
+        let coordinates = points.map { point -> (x: Double, y: Double) in
+            (
+                (point.longitude - origin.longitude) * metersPerDegreeLongitude,
+                (point.latitude - origin.latitude) * metersPerDegreeLatitude
+            )
+        }
+        var twiceArea = 0.0
+        for index in coordinates.indices {
+            let a = coordinates[index]
+            let b = coordinates[(index + 1) % coordinates.count]
+            twiceArea += a.x * b.y - b.x * a.y
+        }
+        return abs(twiceArea) / 2
     }
 
     /// Einfache geometrische Kreuzungserkennung in einem lokalen Meter-System.
@@ -158,8 +240,7 @@ enum LoopAnalyzer {
         var nextAt = stepMeters
         var accumulated = 0.0
         for index in 1..<polyline.count {
-            let a = polyline[index - 1]
-            let b = polyline[index]
+            let a = polyline[index - 1], b = polyline[index]
             let segment = haversineMeters(a, b)
             guard segment > 0 else { continue }
             while nextAt <= accumulated + segment {
