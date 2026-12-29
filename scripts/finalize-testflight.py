@@ -18,6 +18,14 @@ import requests
 APP_ID = os.environ.get("APP_STORE_CONNECT_APP_ID", "6853180868")
 GROUP_ID = os.environ.get("TESTFLIGHT_GROUP_ID", "5d197f2b-f9bf-4a49-ab7d-3459fa596e86")
 BASE = "https://api.appstoreconnect.apple.com"
+TRANSIENT_STATUSES = {404, 409, 429, 503}
+RETRY_DELAYS = (10, 20, 40, 80, 160)
+
+
+class ASCError(RuntimeError):
+    def __init__(self, status: int, method: str, path: str) -> None:
+        self.status = status
+        super().__init__(f"ASC HTTP {status} bei {method} {path}")
 
 
 def project_version() -> str:
@@ -29,6 +37,12 @@ def project_version() -> str:
     if not match:
         raise RuntimeError("CURRENT_PROJECT_VERSION fehlt in ios/project.yml")
     return match.group(1).strip()
+
+
+def project_marketing_version() -> str | None:
+    text = Path("ios/project.yml").read_text(encoding="utf-8")
+    match = re.search(r"MARKETING_VERSION:\s*[\"']?([^\"'\n]+)", text)
+    return match.group(1).strip() if match else None
 
 
 class ASC:
@@ -67,66 +81,146 @@ class ASC:
     def request(self, method: str, path: str, payload=None, params=None):
         status, data = self.request_with_status(method, path, payload, params)
         if status >= 400:
-            raise RuntimeError(f"ASC HTTP {status} bei {method} {path}")
+            raise ASCError(status, method, path)
         return data
 
-    def assign_to_group(self, build_id: str) -> None:
-        """Weist die Gruppe zu und wartet auf ASCs kurze Konsistenzverzögerung.
-
-        Kurz nach VALID kann ASC die Build-Ressource zwar bereits per GET
-        liefern, die Relationship aber noch mit 404 beantworten. Nur diese
-        transienten Zustände werden wiederholt; Berechtigungsfehler bleiben
-        sofort sichtbar.
-        """
-        path = f"/v1/builds/{build_id}/relationships/betaGroups"
-        payload = {"data": [{"type": "betaGroups", "id": GROUP_ID}]}
-        delays = (10, 20, 40, 80, 160)
-        for attempt in range(len(delays) + 1):
-            if build_id in self.group_build_ids():
-                return
-            status, _ = self.request_with_status("POST", path, payload)
-            if status < 400:
-                return
-            if status not in {404, 409, 503} or attempt == len(delays):
-                raise RuntimeError(f"ASC HTTP {status} bei POST {path}")
-            time.sleep(delays[attempt])
-
-    def builds(self):
+    def builds(self, build_number: str):
         result = self.request("GET", "/v1/builds", params={
             "filter[app]": APP_ID,
+            "filter[version]": build_number,
+            "filter[preReleaseVersion.platform]": "IOS",
             "limit": 200,
             "sort": "-uploadedDate",
         })
         return result.get("data", [])
 
+    def latest_build_upload(self, build_number: str, marketing_version: str | None):
+        """Liefert den neuesten Upload mit passender Bundle-/Build-Version."""
+        result = self.request("GET", f"/v1/apps/{APP_ID}/buildUploads", params={"limit": 200})
+        matches = []
+        for item in result.get("data", []):
+            attributes = item.get("attributes", {})
+            if str(attributes.get("cfBundleVersion")) != build_number:
+                continue
+            if attributes.get("platform") != "IOS":
+                continue
+            if marketing_version and attributes.get("cfBundleShortVersionString") != marketing_version:
+                continue
+            matches.append(item)
+        matches.sort(
+            key=lambda item: item.get("attributes", {}).get("uploadedDate")
+            or item.get("attributes", {}).get("createdDate", ""),
+            reverse=True,
+        )
+        return matches[0] if matches else None
+
     def group_build_ids(self):
         result = self.request("GET", f"/v1/betaGroups/{GROUP_ID}/builds", params={"limit": 200})
         return {item.get("id") for item in result.get("data", [])}
 
+    def wait_for_group_membership(self, build_id: str) -> None:
+        """Nach einem erfolgreichen POST kann die Beziehung kurz verzögert sichtbar sein."""
+        deadline = time.monotonic() + 5 * 60
+        while time.monotonic() < deadline:
+            try:
+                if build_id in self.group_build_ids():
+                    return
+            except ASCError as error:
+                if error.status not in TRANSIENT_STATUSES:
+                    raise
+            except requests.RequestException:
+                pass
+            time.sleep(20)
+        raise RuntimeError(f"Gruppenzuweisung für Build {build_id} ist nach 5 Minuten nicht sichtbar")
 
-def wait_for_build(asc: ASC, build_number: str):
-    deadline = time.time() + 30 * 20
-    while time.time() < deadline:
-        candidates = [
-            item for item in asc.builds()
-            if str(item.get("attributes", {}).get("version")) == build_number
-        ]
-        if candidates:
-            build = candidates[0]
-            state = build.get("attributes", {}).get("processingState")
-            print(f"build {build_number}: {state}", flush=True)
-            if state == "VALID":
-                return build
-            if state in {"FAILED", "INVALID"}:
-                raise RuntimeError(f"Build {build_number} ist {state}")
-        time.sleep(20)
-    raise RuntimeError(f"Build {build_number} wurde nicht rechtzeitig VALID")
+    def assign_to_group(self, build_id: str) -> None:
+        """Weist die Gruppe zu und wiederholt nur transienten ASC-Zustände.
+
+        Kurz nach VALID kann ASC die Build-Ressource zwar bereits per GET
+        liefern, die Relationship aber noch mit 404 beantworten. Nach einem
+        erfolgreichen POST wird die Mitgliedschaft zusätzlich abgefragt, statt den
+        POST allein als Endbestätigung zu werten.
+        """
+        path = f"/v1/builds/{build_id}/relationships/betaGroups"
+        payload = {"data": [{"type": "betaGroups", "id": GROUP_ID}]}
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            try:
+                if build_id in self.group_build_ids():
+                    return
+            except ASCError as error:
+                if error.status not in TRANSIENT_STATUSES:
+                    raise
+            except requests.RequestException:
+                pass
+            try:
+                status, _ = self.request_with_status("POST", path, payload)
+            except requests.RequestException:
+                status = None
+            if status is not None and status < 400:
+                self.wait_for_group_membership(build_id)
+                return
+            if status is not None and status not in TRANSIENT_STATUSES:
+                raise ASCError(status, "POST", path)
+            if attempt == len(RETRY_DELAYS):
+                if status is None:
+                    raise RuntimeError("ASC ist bei der Gruppenzuweisung nicht erreichbar")
+                raise ASCError(status, "POST", path)
+            time.sleep(RETRY_DELAYS[attempt])
+
+
+def wait_for_build(asc: ASC, build_number: str, marketing_version: str | None = None):
+    """Wartet auf Upload- und Build-Verarbeitung ohne einen erneuten Upload auszulösen."""
+    wait_minutes = float(os.environ.get("ASC_WAIT_MINUTES", "30"))
+    poll_seconds = float(os.environ.get("ASC_POLL_SECONDS", "20"))
+    deadline = time.monotonic() + wait_minutes * 60
+    last_upload_state = "nicht sichtbar"
+    last_build_state = "nicht sichtbar"
+    while True:
+        try:
+            upload = asc.latest_build_upload(build_number, marketing_version)
+            if upload:
+                state = upload.get("attributes", {}).get("state", {})
+                last_upload_state = state.get("state", "unbekannt")
+                if last_upload_state == "FAILED":
+                    codes = [str(item.get("code", "UNKNOWN")) for item in state.get("errors", [])]
+                    suffix = f" (Fehlercodes: {', '.join(codes)})" if codes else ""
+                    raise RuntimeError(f"ASC-Upload {build_number} ist FAILED{suffix}")
+            candidates = asc.builds(build_number)
+            if candidates:
+                build = candidates[0]
+                last_build_state = build.get("attributes", {}).get("processingState", "unbekannt")
+                if last_build_state == "VALID":
+                    return build
+                if last_build_state in {"FAILED", "INVALID"}:
+                    raise RuntimeError(f"Build {build_number} ist {last_build_state}")
+            else:
+                last_build_state = "nicht sichtbar"
+        except ASCError as error:
+            if error.status not in TRANSIENT_STATUSES:
+                raise
+            last_upload_state = f"ASC HTTP {error.status}"
+            last_build_state = "Abfrage unterbrochen"
+        except requests.RequestException:
+            last_upload_state = "Netzwerkfehler"
+            last_build_state = "Abfrage unterbrochen"
+        print(
+            f"build {build_number}: upload={last_upload_state}, build={last_build_state}",
+            flush=True,
+        )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"Build {build_number} wurde nach {wait_minutes:g} Minuten nicht rechtzeitig VALID "
+                f"(Upload: {last_upload_state}, Build: {last_build_state})"
+            )
+        time.sleep(min(poll_seconds, remaining))
 
 
 def finalize() -> None:
     build_number = project_version()
+    marketing_version = project_marketing_version()
     asc = ASC()
-    build = wait_for_build(asc, build_number)
+    build = wait_for_build(asc, build_number, marketing_version)
     build_id = build["id"]
     attributes = build.get("attributes", {})
     if attributes.get("usesNonExemptEncryption") is not False:
