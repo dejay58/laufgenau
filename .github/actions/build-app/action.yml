@@ -19,19 +19,21 @@ runs:
     - name: App kompilieren (ohne Signierung)
       shell: bash
       run: |
-        xcodebuild build \
+        scripts/run-with-annotations.sh "${RUNNER_TEMP}/runningmaps-app-build.log" \
+          xcodebuild build \
           -project ios/LaufGenau.xcodeproj \
           -scheme LaufGenau \
           -configuration Debug \
           -destination 'generic/platform=iOS' \
-          CODE_SIGNING_ALLOWED=NO || { status=$?; echo "::error::App-Build fehlgeschlagen (Exit $status)"; exit "$status"; }
+          CODE_SIGNING_ALLOWED=NO
     - name: Unit-Tests laufen lassen
       shell: bash
       run: |
         SIM_ID=$(xcrun simctl list devices available | grep -E 'iPhone [0-9]' | head -n 1 | sed -E 's/.*\(([0-9A-Fa-f-]+)\).*/\1/')
         echo "Simulator-ID: $SIM_ID"
-        xcodebuild test \
+        scripts/run-with-annotations.sh "${RUNNER_TEMP}/runningmaps-unit-tests.log" \
+          xcodebuild test \
           -project ios/LaufGenau.xcodeproj \
           -scheme LaufGenau \
           -destination "id=$SIM_ID" \
-          CODE_SIGNING_ALLOWED=NO || { status=$?; echo "::error::Unit-Tests fehlgeschlagen (Exit $status)"; exit "$status"; }
+          CODE_SIGNING_ALLOWED=NO
