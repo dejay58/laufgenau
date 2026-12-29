@@ -124,5 +124,5 @@ jobs:
           # ändert keine Systempakete.
           VENV="$RUNNER_TEMP/testflight-venv"
           python3 -m venv "$VENV"
-          "$VENV/bin/python" -m pip install --quiet PyJWT requests
+          "$VENV/bin/python" -m pip install --quiet 'PyJWT[crypto]' requests
           "$VENV/bin/python" scripts/finalize-testflight.py
