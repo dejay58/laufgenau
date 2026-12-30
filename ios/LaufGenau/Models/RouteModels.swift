@@ -144,10 +144,18 @@ struct RouteCandidate: Sendable {
     var routeKind: RouteKind = .loopNoTurnaround
     var loopAnalysis: LoopAnalysis = LoopAnalysis()
 
-    /// Enthält die Strecke eine Kehrtwendung (≥150°)? Für die
-    /// Auswahl "Echte Runde (ohne Wenden)" ist das das Ausschlusskriterium.
+    /// Enthält die Strecke eine angesagte Kehrtwendung (≥150°)? Das dient der
+    /// Anzeige und der Sprachansage. Als hartes Ausschlusskriterium für eine
+    /// Runde gilt seit 2026-12-30 stattdessen der geometrisch gemessene
+    /// Rücklauf (`loopAnalysis.retraceCount`), weil eine normal geschwungene
+    /// Straße sonst fälschlich als „Wende“ gewertet wurde.
     var hasTurnaround: Bool {
         maneuvers.contains { $0.kind == .uTurn }
+    }
+
+    /// Läuft die Strecke auf demselben Weg zurück oder kreuzt sie sich selbst?
+    var hasRetrace: Bool {
+        loopAnalysis.retraceCount > 0 || loopAnalysis.selfIntersectionCount > 0
     }
 
     /// `RouteScorer` setzt bei fehlendem DEM beide Werte auf -1. Negative
@@ -161,11 +169,11 @@ struct RouteCandidate: Sendable {
     }
 
     /// Strikte Prüfung für die Einstellung „Echte Runde“. Ein Kandidat mit
-    /// wiederholter Straße, Kehrtwendung oder zu großem Endabstand wird
-    /// nicht als Runde angezeigt.
+    /// Rücklauf, Selbstkreuzung oder zu großem Endabstand wird nicht als
+    /// Runde angezeigt.
     func isValidLoop(for request: RouteRequest) -> Bool {
         guard routeKind == .loopNoTurnaround else { return true }
-        guard !hasTurnaround, loopAnalysis.isSimpleLoop else { return false }
+        guard loopAnalysis.isSimpleLoop else { return false }
         guard let first = polyline.first, let last = polyline.last else { return false }
         return haversineMeters(first, last) <= request.effectiveLoopEndToleranceMeters
     }

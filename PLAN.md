@@ -177,3 +177,44 @@ riante: ferner Punkt in eine Richtung, zurück zum Start.
 Offene Nutzer-Entscheidungen (s. Fragenchat): Startbasis (Web-Prototyp
 vs. direkt nativ), Garmin-Priorität, Routing-Budget, Apple-Verteilung.
 Danach: M0 starten und im Gedächtnis protokollieren.
+
+## 13. Rundkurs-Algorithmus (Stand 2026-12-30, Version 0.6.0)
+
+Die Rundkurs-Erzeugung wurde komplett neu aufgebaut, weil die alte Suche
+praktisch jede echte Runde verworfen hat (Diagnose-Logs: 410 von 507
+geprüften Kandidaten abgelehnt, davon fast alle wegen falsch erkannter
+„Wende"/„Kreuzung").
+
+**Neue Pipeline (`RouteGenerator` + `LoopGeometry`)**
+
+1. **Ring aus Wegpunkten** um den Start (Start liegt auf dem Ring, kein
+   Hin- und Rückweg). Mehrere Ringformen (4/5/6 Zwischenpunkte) und
+   Richtungen (0°, 120°, 240°) laufen parallel.
+2. **Radius-Kalibrierung** proportional zur gemessenen Länge; Ziel ist eine
+   Runde, die ca. 4 % **länger** als die Zieldistanz ist.
+3. **Stichweg-Entfernung** (`LoopGeometry.eraseSpurs`): Routing-Server
+   erzeugen Stichwege, wenn ein Wegpunkt neben der Straße liegt. Diese
+   Stichwege waren die Hauptquelle für „Kreuzung" und „Wende".
+4. **Exaktes Kürzen** (`LoopGeometry.trimTail`) des Schwanzes auf die
+   Zieldistanz — dadurch stimmt die Distanz auf wenige Meter, obwohl das
+   Straßennetz nur grobe Längensprünge zulässt. Der Endabstand bleibt
+   innerhalb der Nutzereinstellung.
+5. **Ehrliche Prüfung**: Segmentweise Kreuzungserkennung
+   (`selfIntersectionCount`) und Rücklauf-Erkennung (`retraceCount`,
+   Gegenrichtung innerhalb 14 m) ersetzen die alte 3-m-Rasterprüfung und die
+   „Wende ≥ 150°"-Regel. Zwei parallele Straßen 25 m auseinander gelten
+   nicht mehr als Rücklauf; eine normale Straßenbiegung nicht mehr als Wende.
+6. **Zwei Varianten je Routing-Lauf**: geschlossen (Ende am Start) und
+   gekürzt. Bei Endabstand 0 m gewinnt die geschlossene Variante, bei
+   größerem Endabstand die exakt gekürzte.
+
+**Messwerte (echte Server, Swift-Prüfprogramm gegen Valhalla/OSRM)**
+
+| Ort | Ziel | gültige Runden | Distanz | Ende vor Start |
+|---|---|---|---|---|
+| Prater Wien | 5 km | 2/2 | 5000 / 4981 m | 14 / 0 m |
+| Bruck an der Leitha | 5 km | 2/2 | 5000 / 5000 m | 231 / 46 m |
+| Innere Stadt Wien | 3 km | 2/2 | 3000 m | 190 / 280 m |
+| Schönbrunn | 10 km | 2/2 | 9915 / 10000 m | 0 / 293 m |
+
+Vorher: 0 gültige Runden bei denselben Vorgaben.

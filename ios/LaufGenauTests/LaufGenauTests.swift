@@ -106,6 +106,28 @@ final class LaufGenauTests: XCTestCase {
         }
     }
 
+
+    /// Simuliert ein Straßennetz, das den Ring um `scale` streckt
+    /// (Straßen sind nie exakt gerade). Damit lässt sich die
+    /// Ring-Kalibrierung samt Kürzen deterministisch prüfen.
+    private struct ScaledRingProvider: RoutingProvider {
+        let scale: Double
+
+        func route(through waypoints: [GeoPoint]) async throws -> [GeoPoint] {
+            guard let first = waypoints.first, waypoints.count > 2 else { return waypoints }
+            return waypoints.map { point in
+                GeoPoint(
+                    latitude: first.latitude + (point.latitude - first.latitude) * scale,
+                    longitude: first.longitude + (point.longitude - first.longitude) * scale
+                )
+            }
+        }
+
+        func elevations(along polyline: [GeoPoint]) async throws -> [Double] {
+            Array(repeating: 0, count: max(1, polyline.count))
+        }
+    }
+
     // MARK: Tests
 
     func testHaversineOneDegreeLatitude() {
@@ -673,7 +695,7 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertEqual(route, expected)
         XCTAssertTrue(LoopAnalyzer.analyze(polyline: route ?? []).isSimpleLoop)
         XCTAssertFalse((route ?? []).isEmpty)
-        XCTAssertEqual(diagnostics.value("geometry_candidate_batch"), 1)
+        XCTAssertGreaterThanOrEqual(diagnostics.value("geometry_check"), 1)
     }
 
     func testRouteDiagnosticsKeepFailureCategoriesSeparate() {
@@ -700,5 +722,120 @@ final class LaufGenauTests: XCTestCase {
             DiagnosticErrorCode.routing(RoutingError.serverBusy(statusCode: 429)),
             "server_busy_429"
         )
+    }
+
+    // MARK: - Rundkurs-Geometrie (2026-12-30)
+
+    /// Ein Stichweg (hin und zurück auf demselben Weg) wird entfernt und
+    /// hinterlässt einen ehrlichen Rundkurs.
+    func testEraseSpursRemovesOutAndBackSpur() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let a = offset(origin, eastMeters: 400, northMeters: 0)
+        let b = offset(origin, eastMeters: 400, northMeters: 400)
+        let spur = offset(origin, eastMeters: 520, northMeters: 200)
+        let c = offset(origin, eastMeters: 0, northMeters: 400)
+        let raw = [origin, a, b, spur, b, c, origin]
+        let cleaned = LoopGeometry.eraseSpurs(raw)
+        XCTAssertEqual(cleaned, [origin, a, b, c, origin])
+        XCTAssertTrue(LoopGeometry.quality(of: cleaned).isSimpleLoop)
+        XCTAssertGreaterThan(LoopGeometry.quality(of: raw).retraces, 0)
+    }
+
+    /// Kürzen trifft die Zieldistanz auf den Meter genau.
+    func testTrimTailHitsExactDistance() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var square: [GeoPoint] = []
+        let corners = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0), (0.0, 0.0)]
+        for side in 0..<4 {
+            let (x1, y1) = corners[side]
+            let (x2, y2) = corners[side + 1]
+            for step in 0..<20 {
+                let t = Double(step) / 20
+                square.append(offset(origin, eastMeters: x1 + (x2 - x1) * t,
+                                     northMeters: y1 + (y2 - y1) * t))
+            }
+        }
+        square.append(origin)
+        let total = polylineLengthMeters(square)
+        let trimmed = LoopGeometry.trimTail(square, to: total - 350)
+        XCTAssertEqual(polylineLengthMeters(trimmed), total - 350, accuracy: 1.0)
+        XCTAssertEqual(trimmed.first, square.first)
+    }
+
+    /// Rücklauf (dieselbe Straße hin und zurück) wird erkannt, ein Kreis nicht.
+    func testRetraceDetection() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var outAndBack: [GeoPoint] = []
+        for step in 0...20 {
+            outAndBack.append(offset(origin, eastMeters: Double(step) * 40, northMeters: 0))
+        }
+        for step in (0...19).reversed() {
+            outAndBack.append(offset(origin, eastMeters: Double(step) * 40, northMeters: 0))
+        }
+        XCTAssertGreaterThan(LoopGeometry.quality(of: outAndBack).retraces, 0)
+        XCTAssertFalse(LoopGeometry.quality(of: outAndBack).isSimpleLoop)
+
+        var circle: [GeoPoint] = []
+        for degree in stride(from: 0.0, through: 360.0, by: 3.0) {
+            circle.append(offset(origin, eastMeters: cos(degree * .pi / 180) * 500,
+                                 northMeters: sin(degree * .pi / 180) * 500))
+        }
+        let quality = LoopGeometry.quality(of: circle)
+        XCTAssertEqual(quality.retraces, 0)
+        XCTAssertEqual(quality.selfIntersections, 0)
+        XCTAssertTrue(quality.isSimpleLoop)
+    }
+
+    /// Zwei parallele Straßen 25 m auseinander sind KEIN Rücklauf — die alte
+    /// 3-m-Rasterprüfung hatte genau das fälschlich verworfen.
+    func testNearbyParallelStreetsAreNotARetrace() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var points: [GeoPoint] = []
+        for step in 0...20 {
+            points.append(offset(origin, eastMeters: Double(step) * 25, northMeters: 0))
+        }
+        for step in 0...20 {
+            points.append(offset(origin, eastMeters: 500 - Double(step) * 25, northMeters: 25))
+        }
+        XCTAssertEqual(LoopGeometry.quality(of: points).retraces, 0)
+    }
+
+    /// Überlange Runde: Der Generator kürzt auf die Zieldistanz und hält den
+    /// erlaubten Endabstand ein.
+    func testLoopGeneratorTrimsOverlongRingToTarget() async {
+        let start = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let request = RouteRequest(
+            start: start, targetDistanceMeters: 5000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0,
+            routeKind: .loopNoTurnaround, loopEndToleranceMeters: 300
+        )
+        let route = await RouteGenerator(provider: ScaledRingProvider(scale: 1.03))
+            .generateLoop(for: request, headingDegrees: 0)
+        XCTAssertNotNil(route)
+        guard let route else { return }
+        XCTAssertEqual(polylineLengthMeters(route), 5000, accuracy: 5)
+        let gap = haversineMeters(route.first!, route.last!)
+        XCTAssertLessThanOrEqual(gap, 300)
+        XCTAssertTrue(LoopGeometry.quality(of: route).isSimpleLoop)
+    }
+
+    /// Endabstand 0: Der Generator liefert eine geschlossene Runde, deren
+    /// Länge im Toleranzkorridor liegt (kein Kürzen möglich).
+    func testLoopGeneratorClosesLoopWhenEndGapIsZero() async {
+        let start = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let request = RouteRequest(
+            start: start, targetDistanceMeters: 5000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0,
+            routeKind: .loopNoTurnaround, loopEndToleranceMeters: 0
+        )
+        let route = await RouteGenerator(provider: ScaledRingProvider(scale: 1.03))
+            .generateLoop(for: request, headingDegrees: 0)
+        XCTAssertNotNil(route)
+        guard let route else { return }
+        XCTAssertLessThanOrEqual(haversineMeters(route.first!, route.last!), 35)
+        XCTAssertLessThanOrEqual(abs(polylineLengthMeters(route) - 5000), 100)
+        XCTAssertTrue(LoopAnalyzer.analyze(polyline: route).isSimpleLoop)
     }
 }

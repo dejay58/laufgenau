@@ -148,7 +148,7 @@ struct ContentView: View {
                     .disabled(isGenerating || isLocating)
                     if generationFailed && !isGenerating {
                         Text(settingsStore.routeKind == .loopNoTurnaround
-                             ? "Keine passende echte Runde im Zielkorridor (höchstens ±100 m) gefunden. Prüfe Startpunkt, Endabstand und Höhenbudget."
+                             ? "Keine passende echte Runde gefunden. Tipp: Endabstand auf 300 m stellen (kleine Werte lassen kaum Spielraum), Höhenbudget erhöhen oder einen anderen Startpunkt wählen."
                              : "Keine passende Strecke im Zielkorridor (höchstens ±100 m) und Höhenbudget gefunden — bitte Einstellungen anpassen oder Höhen Daten erneut laden.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
@@ -175,8 +175,16 @@ struct ContentView: View {
                                     .font(.headline)
                                 let loopValid = lastRequest.map { candidate.isValidLoop(for: $0) }
                                     ?? candidate.loopAnalysis.isSimpleLoop
+                                let gapText: String = {
+                                    guard candidate.routeKind == .loopNoTurnaround,
+                                          candidate.polyline.count > 1 else { return "" }
+                                    let gap = haversineMeters(candidate.polyline[0],
+                                                              candidate.polyline[candidate.polyline.count - 1])
+                                    return gap < 25 ? " · Ende am Start"
+                                                    : String(format: " · Ende %.0f m vor dem Start", gap)
+                                }()
                                 let kindText = candidate.routeKind == .loopNoTurnaround
-                                    ? (loopValid ? "echte Runde" : "Runde ungültig")
+                                    ? (loopValid ? "echte Runde\(gapText)" : "Runde ungültig")
                                     : "Wende erlaubt"
                                 let elevationText = candidate.hasElevationData
                                     ? String(format: "Anstieg ~%.0f m · Spannweite ~%.0f m",
@@ -421,10 +429,11 @@ struct ContentView: View {
             "end_gap_limit_m": String(format: "%.2f", request.loopEndToleranceMeters)
         ])
         var generator = RouteGenerator(provider: provider)
-        // Valhalla bleibt der erste Versuch. OSRM ist ein zusätzlicher
-        // Rundkurs-Weg; die lokale Geometrieprüfung entscheidet zwischen
-        // beiden, statt einen serverseitig fehlerfreien Lauf zu akzeptieren.
-        generator.loopRoutingFlavors = [.valhalla, .osrm]
+        // OSRM ist für Ring-Rundkurse der schnellste und zuverlässigste
+        // Erstversuch (0,3–0,5 s pro Aufruf). Valhalla bleibt als zweiter
+        // Dienst in Reserve und wird nur genutzt, wenn OSRM keine gültige
+        // Runde liefert. Die harte Geometrieprüfung entscheidet anschließend.
+        generator.loopRoutingFlavors = [.osrm, .valhalla]
         generator.diagnostics = diagnostics
         var scorer = RouteScorer(provider: provider)
         scorer.diagnostics = diagnostics
