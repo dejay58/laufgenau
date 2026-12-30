@@ -10,6 +10,13 @@ struct OSRMRoutingProvider: RoutingProvider {
     var heightURL = "https://valhalla1.openstreetmap.de/height"
     var valhallaRouteURL = "https://valhalla1.openstreetmap.de/route"
     var maxRetries = 2
+
+    /// Zeitlimit für einen einzelnen HTTP-Aufruf. Ohne Deckel konnte ein
+    /// hängender Aufruf das Zeitbudget der ganzen Suche überschreiten.
+    var requestTimeout: TimeInterval = 8
+
+    /// Harte Wanduhr-Grenze für einen Aufruf samt Wiederholungen.
+    var retryBudget: TimeInterval = 11
     /// Fußgänger-Costing bevorzugt Footways/Sidewalks und damit möglichst
     /// Seitenstraßen. Bei false bleibt das bisherige OSRM-Routing aktiv.
     var preferSideRoads = false
@@ -31,6 +38,31 @@ struct OSRMRoutingProvider: RoutingProvider {
         self.avoidBusyRoads = avoidBusyRoads
     }
 
+    /// Bremse für alle parallelen Anfragen. Die öffentlichen Dienste drosseln
+    /// heftig, wenn drei Rundkurs-Richtungen gleichzeitig rechnen (Log
+    /// 2026-12-30: 14 von 44 Aufrufen mit 429/-1004). Statt jeden Aufruf
+    /// einzeln neu zu versuchen, warten danach *alle* kurz — das bricht die
+    /// Rückkopplung, die eine Suche auf 200 s streckte.
+    private actor ThrottleGate {
+        private var nextAllowed = Date.distantPast
+
+        func wait() async {
+            let now = Date()
+            guard nextAllowed > now else { return }
+            let nanoseconds = UInt64(min(4.0, nextAllowed.timeIntervalSince(now)) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+        }
+
+        func penalize(_ seconds: Double) {
+            nextAllowed = max(nextAllowed, Date().addingTimeInterval(seconds))
+        }
+    }
+
+    private let throttle = ThrottleGate()
+
+    /// Kennung für die öffentlichen OSM-Dienste (hilft bei Rate-Limits).
+    private static let userAgent = "RunningMaps/0.6 (iOS; Laufrouten-Planer)"
+
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 12
@@ -39,7 +71,15 @@ struct OSRMRoutingProvider: RoutingProvider {
         return URLSession(configuration: config)
     }()
 
-    private func fetchWithRetry(_ request: URLRequest) async throws -> Data {
+    private func fetchWithRetry(_ originalRequest: URLRequest) async throws -> Data {
+        var request = originalRequest
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        }
+        if request.timeoutInterval <= 0 || request.timeoutInterval > requestTimeout {
+            request.timeoutInterval = requestTimeout
+        }
+        let began = Date()
         var lastError: Error = RoutingError.httpError
         for attempt in 0...maxRetries {
             do {
@@ -67,9 +107,16 @@ struct OSRMRoutingProvider: RoutingProvider {
             } catch {
                 throw error
             }
+            if Date().timeIntervalSince(began) > retryBudget {
+                break
+            }
             if attempt < maxRetries {
-                let delayNs = UInt64(attempt == 0 ? 400_000_000 : 1_000_000_000)
-                try? await Task.sleep(nanoseconds: delayNs)
+                // Öffentliche Instanzen antworten bei drei parallelen
+                // Rundkurs-Anfragen häufig mit 429. Deshalb wächst die Pause
+                // deutlich (0,5 s → 1,5 s → 3 s), statt den Lauf zu verlieren.
+                let seconds: [Double] = [0.6, 1.8, 3.0]
+                let delay = seconds[min(attempt, seconds.count - 1)]
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
         }
         throw lastError

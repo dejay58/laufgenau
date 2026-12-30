@@ -31,6 +31,9 @@ enum LoopGeometry {
 
         /// Echte Runde: keine Selbstkreuzung, kein Rücklauf auf demselben Weg
         /// und eine Fläche, die nicht auf eine Linie zusammenfällt.
+        /// Die Start-/Zielzone (`endZoneMeters`) ist dabei ausgenommen — dort
+        /// läuft man zwangsläufig wieder über die eigene Straße, weil die Runde
+        /// genau dort beginnt und endet.
         var isSimpleLoop: Bool {
             hasEnoughGeometry
                 && selfIntersections == 0
@@ -246,9 +249,14 @@ enum LoopGeometry {
 
     /// Echte Kreuzungen (X) zwischen nicht benachbarten Segmenten.
     /// Rein geometrisch, mit Raumindex statt Raster-Zählung.
+    ///
+    /// `endZoneMeters` blendet die Start-/Zielzone aus: Eine Runde muss dort
+    /// ankommen, wo sie gestartet ist, und kreuzt dabei unvermeidbar den
+    /// eigenen Anfang (Log 2026-12-30: genau das verhinderte jede Route).
     static func selfIntersectionCount(
         _ points: [GeoPoint],
-        closedToleranceMeters: Double = 25
+        closedToleranceMeters: Double = 25,
+        endZoneMeters: Double = 120
     ) -> Int {
         let count = points.count
         guard count >= 5 else { return 0 }
@@ -266,6 +274,20 @@ enum LoopGeometry {
         }
         let segments = count - 1
         let closed = haversineMeters(points[0], points[count - 1]) <= closedToleranceMeters
+        let cumulative = cumulativeDistances(points)
+        let total = cumulative[count - 1]
+        // Ein Segment wird nur indiziert, wenn es die Start-/Zielzone
+        // verlassen kann. Ob der *Kreuzungspunkt* in der Zone liegt, entscheidet
+        // danach die genaue Position (sonst würde ein 500 m langes Anfangsstück
+        // alle Kreuzungen darauf verschlucken).
+        func mayLeaveEndZone(_ index: Int) -> Bool {
+            cumulative[index + 1] > endZoneMeters && cumulative[index] < total - endZoneMeters
+        }
+
+        /// Position entlang der Strecke (Meter) für einen Punkt auf Segment `i`.
+        func alongRoute(_ index: Int, _ t: Double) -> Double {
+            cumulative[index] + t * (cumulative[index + 1] - cumulative[index])
+        }
 
         // Raumindex über Segment-Bounding-Boxen (Zelle 60 m).
         let cellSize = 60.0
@@ -274,7 +296,7 @@ enum LoopGeometry {
             Int64((x / cellSize).rounded(.down)) &* 100_003
                 &+ Int64((y / cellSize).rounded(.down))
         }
-        for index in 0..<segments {
+        for index in 0..<segments where mayLeaveEndZone(index) {
             let a = xy[index], b = xy[index + 1]
             let minX = min(a.x, b.x), maxX = max(a.x, b.x)
             let minY = min(a.y, b.y), maxY = max(a.y, b.y)
@@ -306,13 +328,40 @@ enum LoopGeometry {
                     let pair = Int64(min(i, j)) &* 1_000_003 &+ Int64(max(i, j))
                     if seen.contains(pair) { continue }
                     seen.insert(pair)
-                    if properIntersection(xy[i], xy[i + 1], xy[j], xy[j + 1]) {
-                        intersections += 1
+                    guard let params = intersectionParameters(
+                        xy[i], xy[i + 1], xy[j], xy[j + 1]
+                    ) else { continue }
+                    // Start-/Zielzone: Kreuzungen dort sind unvermeidbar
+                    // (die Runde muss zurück zum Start) und zählen nicht.
+                    let first = alongRoute(i, params.first)
+                    let second = alongRoute(j, params.second)
+                    let nearStartOrEnd = { (position: Double) in
+                        position < endZoneMeters || position > total - endZoneMeters
                     }
+                    if nearStartOrEnd(first) || nearStartOrEnd(second) { continue }
+                    intersections += 1
                 }
             }
         }
         return intersections
+    }
+
+    /// Schnittpunkt zweier Segmente a→b und c→d mit Parametern t (auf a→b)
+    /// und u (auf c→d), falls sie sich echt (nicht nur berührend) schneiden.
+    private static func intersectionParameters(
+        _ a: (x: Double, y: Double), _ b: (x: Double, y: Double),
+        _ c: (x: Double, y: Double), _ d: (x: Double, y: Double)
+    ) -> (first: Double, second: Double)? {
+        let rX = b.x - a.x, rY = b.y - a.y
+        let sX = d.x - c.x, sY = d.y - c.y
+        let denominator = rX * sY - rY * sX
+        let epsilon = 1e-9
+        guard abs(denominator) > epsilon else { return nil }
+        let qX = c.x - a.x, qY = c.y - a.y
+        let t = (qX * sY - qY * sX) / denominator
+        let u = (qX * rY - qY * rX) / denominator
+        guard t > epsilon, t < 1 - epsilon, u > epsilon, u < 1 - epsilon else { return nil }
+        return (t, u)
     }
 
     private static func properIntersection(
@@ -340,7 +389,8 @@ enum LoopGeometry {
         _ points: [GeoPoint],
         alongSeparationMeters: Double = 45,
         geoCloseMeters: Double = 14,
-        minOppositeDegrees: Double = 135
+        minOppositeDegrees: Double = 135,
+        endZoneMeters: Double = 120
     ) -> Int {
         let resampled = resample(points, stepMeters: 8)
         let count = resampled.count
@@ -363,7 +413,13 @@ enum LoopGeometry {
 
         var hits = 0
         var lastHitDistance = -1_000_000.0
+        let totalLength = cumulative[count - 1]
         for i in minGap..<(count - minGap) {
+            // Start-/Zielzone ausnehmen: Das letzte Stück vor dem Ziel läuft
+            // zwangsläufig auf der Straße des Starts zurück.
+            if cumulative[i] < endZoneMeters || cumulative[i] > totalLength - endZoneMeters {
+                continue
+            }
             let bearingHere = bearingDegrees(from: resampled[i - 1], to: resampled[i + 1])
             let (latCell, lonCell) = cellKey(resampled[i])
             var candidates: [Int] = []
@@ -375,6 +431,7 @@ enum LoopGeometry {
             }
             candidates.sort()
             for j in candidates where j >= i + minGap && j + 1 < count {
+                guard cumulative[j] <= totalLength - endZoneMeters else { break }
                 guard haversineMeters(resampled[i], resampled[j]) <= geoCloseMeters else { continue }
                 let bearingThere = bearingDegrees(from: resampled[j - 1], to: resampled[j + 1])
                 let difference = abs(turnAngleDegrees(from: bearingHere, to: bearingThere))
@@ -392,7 +449,11 @@ enum LoopGeometry {
     }
 
     /// Vollständige Qualitätsmessung einer Polyline.
-    static func quality(of points: [GeoPoint], closedToleranceMeters: Double = 25) -> Quality {
+    static func quality(
+        of points: [GeoPoint],
+        closedToleranceMeters: Double = 25,
+        endZoneMeters: Double = 120
+    ) -> Quality {
         let significant = withoutConsecutiveDuplicates(points)
         guard significant.count >= 3 else {
             return Quality(hasEnoughGeometry: false)
@@ -400,9 +461,12 @@ enum LoopGeometry {
         let resampled = resample(significant, stepMeters: 8)
         let gap = haversineMeters(significant[0], significant[significant.count - 1])
         let area = areaSquareMeters(resampled)
-        let intersections = selfIntersectionCount(resampled,
-                                                  closedToleranceMeters: closedToleranceMeters)
-        let retraces = retraceCount(resampled)
+        let intersections = selfIntersectionCount(
+            resampled,
+            closedToleranceMeters: closedToleranceMeters + endZoneMeters,
+            endZoneMeters: endZoneMeters
+        )
+        let retraces = retraceCount(resampled, endZoneMeters: endZoneMeters)
         // Mindestens vier Punkte und drei verschiedene Koordinaten: ein reiner
         // Hin-und-Rückweg mit zwei Punkten ist keine Runde.
         let enough = significant.count >= 4 && Set(significant).count >= 3

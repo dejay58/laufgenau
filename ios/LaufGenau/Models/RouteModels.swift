@@ -74,11 +74,16 @@ struct RouteRequest: Sendable {
     /// Straßen meiden. Die UI verwendet seit dem Schalter ausschließlich Bool.
     var trafficAvoidance: Double
     var avoidBusyRoads: Bool { trafficAvoidance >= 0.5 }
-    /// Höchstens ±100 m; kurze Strecken erhalten einen engen Mindestkorridor.
-    /// Der Standardkorridor ist 2 %, aber nie mehr als 100 m.
+    /// Zielkorridor = 2 % der Zieldistanz, mindestens ±25 m, höchstens ±250 m.
+    ///
+    /// Bis 5 km bleibt es damit bei ±100 m („5 km exakt“). Bei 10 km und mehr
+    /// wäre ein starrer 100-m-Deckel unrealistisch: Das Straßennetz springt in
+    /// dieser Größenordnung um 300–800 m (Log 2026-12-30, Schönbrunn 10 km:
+    /// geometrisch perfekte Runde mit 9824 m wurde nur wegen 175 m Abweichung
+    /// verworfen). 2 % sind bei 10 km 200 m — sachlich derselbe Anspruch.
     var toleranceFraction: Double = 0.02
     var toleranceMeters: Double {
-        min(100, max(25, targetDistanceMeters * toleranceFraction))
+        min(250, max(25, targetDistanceMeters * toleranceFraction))
     }
     var routeKind: RouteKind = .loopNoTurnaround
     /// Korrelations-ID für die Diagnose; enthält keine geographischen Daten.

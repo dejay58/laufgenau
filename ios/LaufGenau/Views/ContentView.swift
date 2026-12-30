@@ -149,7 +149,7 @@ struct ContentView: View {
                     if generationFailed && !isGenerating {
                         Text(settingsStore.routeKind == .loopNoTurnaround
                              ? "Keine passende echte Runde gefunden. Tipp: Endabstand auf 300 m stellen (kleine Werte lassen kaum Spielraum), Höhenbudget erhöhen oder einen anderen Startpunkt wählen."
-                             : "Keine passende Strecke im Zielkorridor (höchstens ±100 m) und Höhenbudget gefunden — bitte Einstellungen anpassen oder Höhen Daten erneut laden.")
+                             : "Keine passende Strecke im Zielkorridor (±2 %) und Höhenbudget gefunden — bitte Einstellungen anpassen oder Höhen-Daten erneut laden.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
@@ -441,6 +441,7 @@ struct ContentView: View {
         // Zuerst nur die drei distanzmäßig besten, geometrisch gültigen
         // Kandidaten vollständig bewerten. So entfallen viele DEM- und
         // Trace-Attribute-Aufrufe für offensichtlich ungeeignete Routen.
+        let searchBegan = Date()
         let initialLoops = await generator.generateCandidates(for: request)
         var candidates = await scoreLoops(initialLoops, for: request, with: scorer, diagnostics: diagnostics)
         var ranked = validCandidates(scorer.ranked(candidates, for: request), for: request, diagnostics: diagnostics)
@@ -459,6 +460,11 @@ struct ContentView: View {
             // Runden mit eingehaltenem Höhenbudget vorliegen.
             for extraHeadings in [[60.0, 180, 300], [30.0, 210, 330]] {
                 if ranked.count >= 3 && ranked.contains(where: elevationOK) { break }
+                // Gesamtbudget im Blick behalten: Nachbatches bekommen nur den
+                // Rest der 35 s, damit ein Startvorgang nie im Leeren hängt.
+                let elapsed = Date().timeIntervalSince(searchBegan)
+                if elapsed > 35 { break }
+                generator.loopSearchTimeout = max(6, 35 - elapsed)
                 let extraLoops = await generator.generateCandidates(for: request, headings: extraHeadings)
                 candidates.append(contentsOf: await scoreLoops(extraLoops, for: request, with: scorer, diagnostics: diagnostics))
                 ranked = validCandidates(scorer.ranked(candidates, for: request), for: request, diagnostics: diagnostics)

@@ -19,8 +19,19 @@ struct RouteGenerator: Sendable {
 
     /// Harte Obergrenze für Routing-Aufrufe pro Richtung. Drei Richtungen
     /// laufen parallel: Mit OSRM (~0,4 s je Aufruf) bleibt eine Runde damit
-    /// unter ~3 s, mit Valhalla (~1 s) unter ~6 s.
-    private var callsPerHeading: Int { 6 }
+    /// unter ~3,5 s, mit Valhalla (~1 s) unter ~7 s.
+    private var callsPerHeading: Int { 7 }
+
+    /// Erfahrungswert: Die geroutete Länge liegt typischerweise ~45 % über dem
+    /// Umfang des Wegpunkt-Rings. Startet die Suche mit diesem Faktor, ist
+    /// schon der erste Aufruf nah an der Zieldistanz (Diagnose 2026-12-30:
+    /// ohne Faktor war jeder erste Versuch 1,6–2,5× zu lang).
+    private var ringRoutingFactor: Double { 1.45 }
+
+    /// Harte Obergrenze für eine komplette Rundkurs-Suche (alle Richtungen und
+    /// Batches). Ohne Deckel konnte eine gedrosselte öffentliche Instanz die
+    /// Suche auf über 200 s strecken — inakzeptabel für einen Startvorgang.
+    var loopSearchTimeout: TimeInterval = 20
 
     private func record(
         _ category: DiagnosticCategory,
@@ -182,6 +193,7 @@ struct RouteGenerator: Sendable {
             "area_m2": String(format: "%.0f", candidate.quality.areaSquareMeters),
             "end_gap_m": String(format: "%.2f", candidate.quality.endGapMeters),
             "end_gap_limit_m": String(format: "%.2f", request.effectiveLoopEndToleranceMeters),
+            "end_zone_m": "120",
             "error_m": String(format: "%.2f", candidate.distanceError),
             "accepted": accepted ? "true" : "false",
             "reasons": candidate.reasons.isEmpty ? "none" : candidate.reasons.joined(separator: "|")
@@ -214,10 +226,14 @@ struct RouteGenerator: Sendable {
     /// Ringformen in der Reihenfolge, in der sie versucht werden. Mehr Ecken
     /// ergeben rundere Runden, weniger Ecken passen besser in enge Netze.
     private func ringSpecs(for request: RouteRequest) -> [RingSpec] {
+        // Reihenfolge = Erfolgsquote in den Messreihen (Bruck, Wien, Prater).
+        // Form 4 ist in kleinen Orten mit Fluss/Bahn oft die einzige, die ohne
+        // Kreuzung passt, deshalb bekommt sie ein eigenes Budget.
         [
-            RingSpec(vertices: 5, calls: 4),
-            RingSpec(vertices: 6, calls: 2),
-            RingSpec(vertices: 4, calls: 2)
+            RingSpec(vertices: 5, calls: 3),
+            RingSpec(vertices: 4, calls: 2),
+            RingSpec(vertices: 6, calls: 1),
+            RingSpec(vertices: 7, calls: 1)
         ]
     }
 
@@ -260,6 +276,13 @@ struct RouteGenerator: Sendable {
     /// Ein Kandidat für eine Himmelsrichtung. Nil bedeutet: keine ehrliche
     /// Runde im Distanzkorridor gefunden.
     func generateLoop(for request: RouteRequest, headingDegrees: Double) async -> [GeoPoint]? {
+        await generateLoop(for: request,
+                           headingDegrees: headingDegrees,
+                           deadline: Date().addingTimeInterval(loopSearchTimeout))
+    }
+
+    /// Wie oben, aber mit gemeinsamem Zeitbudget über mehrere Richtungen.
+    private func generateLoop(for request: RouteRequest, headingDegrees: Double, deadline: Date) async -> [GeoPoint]? {
         let acceptableError = acceptableDistanceError(for: request)
         record(.generation, "loop_search_started", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees),
@@ -273,9 +296,36 @@ struct RouteGenerator: Sendable {
         var best: LoopCandidate?
 
         var attemptIndex = 0
-        for flavor in flavors {
+        var flavorBusyFailures = 0
+        let searchBegan = Date()
+        for (flavorIndex, flavor) in flavors.enumerated() {
+            // Jeder Dienst bekommt seinen Anteil am Restbudget. Vorher fraß
+            // ein gedrosseltes OSRM die komplette Zeit, und der zuverlässige
+            // Valhalla-Fallback kam nie zum Zug.
+            let remaining = deadline.timeIntervalSince(searchBegan)
+            let share = max(2.0, remaining / Double(max(1, flavors.count - flavorIndex)))
+            let flavorDeadline = min(deadline, Date().addingTimeInterval(share))
+            // Zähler gilt je Dienst: Erst wenn *dieser* Dienst zweimal nicht
+            // antwortet, geht das Budget an den nächsten.
+            flavorBusyFailures = 0
             for spec in specs {
                 if usedCalls >= callsPerHeading { break }
+                if Date() >= flavorDeadline {
+                    record(.routing, "loop_search_timeout", request: request, fields: [
+                        "heading": String(format: "%.1f", headingDegrees),
+                        "flavor": flavor.rawValue,
+                        "phase": "budget",
+                        "calls": String(usedCalls)
+                    ])
+                    break
+                }
+                if flavorBusyFailures >= 2 {
+                    // Der Dienst antwortet nicht (429/Netz). Das restliche
+                    // Budget gehört dem nächsten Dienst — sonst bleibt am
+                    // Ende gar keine Route übrig (Log 2026-12-30: 14 von 44
+                    // Aufrufen scheiterten, der letzte Batch komplett).
+                    break
+                }
                 let budget = min(spec.calls, callsPerHeading - usedCalls)
                 guard let candidate = await calibrateRing(
                     for: request,
@@ -283,10 +333,12 @@ struct RouteGenerator: Sendable {
                     vertices: spec.vertices,
                     flavor: flavor,
                     budget: budget,
-                    startAttempt: attemptIndex
+                    startAttempt: attemptIndex,
+                    deadline: flavorDeadline
                 ) else { continue }
                 usedCalls += candidate.callsUsed
                 attemptIndex += candidate.callsUsed
+                flavorBusyFailures += candidate.busyFailures
                 guard let ring = candidate.best else { continue }
                 if ring.isAccepted {
                     record(.generation, "loop_search_succeeded", request: request, fields: [
@@ -308,11 +360,13 @@ struct RouteGenerator: Sendable {
                     best = ring
                 }
             }
+            if usedCalls >= callsPerHeading { break }
         }
 
         record(.generation, "loop_search_failed", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees),
             "calls": String(usedCalls),
+            "flavors": String(flavors.count),
             "best_reasons": best.map { $0.reasons.joined(separator: "|") } ?? "none",
             "best_length_m": best.map { String(format: "%.2f", $0.length) } ?? "none",
             "best_gap_m": best.map { String(format: "%.2f", $0.quality.endGapMeters) } ?? "none"
@@ -324,6 +378,8 @@ struct RouteGenerator: Sendable {
     private struct CalibrationResult {
         var best: LoopCandidate?
         var callsUsed: Int
+        /// Fehlversuche wegen Serverüberlastung/Netzfehler (429, Timeout, -1004).
+        var busyFailures: Int
     }
 
     /// Stellt den Ring-Radius ein und liefert den besten geprüften Kandidaten.
@@ -338,11 +394,12 @@ struct RouteGenerator: Sendable {
         vertices: Int,
         flavor: RoutingFlavor,
         budget: Int,
-        startAttempt: Int
+        startAttempt: Int,
+        deadline: Date
     ) async -> CalibrationResult? {
         let target = request.targetDistanceMeters
         let gapLimit = request.effectiveLoopEndToleranceMeters
-        var radius = target / ringPerimeterFactor(vertices: vertices)
+        var radius = target / ringRoutingFactor / ringPerimeterFactor(vertices: vertices)
         var lowRadius = radius * 0.30
         var highRadius = radius * 2.60
         // Angestrebte Überlänge: 4 % der Zielstrecke, aber nie mehr als
@@ -353,9 +410,20 @@ struct RouteGenerator: Sendable {
         var best: LoopCandidate?
         var calls = 0
         var failures = 0
+        var serverBusyFailures = 0
         var visitedRadii: [Double] = []
 
         for iteration in 0..<budget {
+            // Zeitbudget: lieber eine gefundene Runde als ein ewiges Warten.
+            if Date() >= deadline {
+                record(.routing, "loop_search_timeout", request: request, fields: [
+                    "heading": String(format: "%.1f", headingDegrees),
+                    "shape": String(vertices),
+                    "phase": "attempt",
+                    "calls": String(calls)
+                ])
+                break
+            }
             let attempt = startAttempt + iteration
             let waypoints = ringWaypoints(
                 start: request.start,
@@ -382,15 +450,24 @@ struct RouteGenerator: Sendable {
                 )
             } catch {
                 failures += 1
+                let code = DiagnosticErrorCode.routing(error)
+                if code.hasPrefix("server_busy") || code.hasPrefix("url_error") {
+                    serverBusyFailures += 1
+                }
                 record(.routing, "routing_failed", request: request, fields: [
                     "mode": "loop_ring",
                     "heading": String(format: "%.1f", headingDegrees),
                     "shape": String(vertices),
                     "iteration": String(attempt),
                     "radius_m": String(format: "%.0f", radius),
-                    "error": DiagnosticErrorCode.routing(error)
+                    "error": code,
+                    "busy_failures": String(serverBusyFailures)
                 ])
-                radius = (lowRadius + highRadius) / 2
+                // Bei Überlastung/Netzfehler nicht den Radius verändern —
+                // der Server hat nie geantwortet. Nach zwei Fehlern bricht
+                // diese Form ab, damit der nächste Dienst (Valhalla) oder
+                // eine andere Ringform die Chance bekommt.
+                if serverBusyFailures >= 2 { break }
                 continue
             }
             guard raw.count > 3 else {
@@ -420,7 +497,7 @@ struct RouteGenerator: Sendable {
                 "flavor": flavor.rawValue
             ])
             if candidate.isAccepted {
-                return CalibrationResult(best: candidate, callsUsed: calls)
+                return CalibrationResult(best: candidate, callsUsed: calls, busyFailures: serverBusyFailures)
             }
             if best == nil || betterCandidate(candidate, best!) {
                 best = candidate
@@ -452,7 +529,7 @@ struct RouteGenerator: Sendable {
         }
 
         if failures > 0 && best == nil {
-            return CalibrationResult(best: nil, callsUsed: calls)
+            return CalibrationResult(best: nil, callsUsed: calls, busyFailures: serverBusyFailures)
         }
         record(.generation, "calibration_finished", request: request, fields: [
             "heading": String(format: "%.1f", headingDegrees),
@@ -463,7 +540,7 @@ struct RouteGenerator: Sendable {
             "best_error_m": best.map { String(format: "%.2f", $0.distanceError) } ?? "none",
             "best_reasons": best.map { $0.reasons.isEmpty ? "none" : $0.reasons.joined(separator: "|") } ?? "none"
         ])
-        return CalibrationResult(best: best, callsUsed: calls)
+        return CalibrationResult(best: best, callsUsed: calls, busyFailures: serverBusyFailures)
     }
 
     // MARK: - Out-and-back
@@ -591,6 +668,7 @@ struct RouteGenerator: Sendable {
     /// drei parallel laufende Richtungen; weitere Richtungen werden nur
     /// nachgefordert, wenn die Auswahl nicht ausreicht.
     func generateCandidates(for request: RouteRequest, headings: [Double]? = nil) async -> [[GeoPoint]] {
+        let deadline = Date().addingTimeInterval(loopSearchTimeout)
         let requestedHeadings = headings ?? (request.routeKind == .loopNoTurnaround
             ? [0.0, 120, 240] : [30.0, 150, 270])
         record(.generation, "candidate_batch_started", request: request, fields: [
@@ -601,7 +679,8 @@ struct RouteGenerator: Sendable {
         switch request.routeKind {
         case .loopNoTurnaround:
             for chunk in requestedHeadings.chunked(into: 3) {
-                out.append(contentsOf: await generateLoopBatch(for: request, headings: chunk))
+                if Date() >= deadline { break }
+                out.append(contentsOf: await generateLoopBatch(for: request, headings: chunk, deadline: deadline))
             }
         case .simpleOutAndBack:
             for heading in requestedHeadings {
@@ -619,21 +698,21 @@ struct RouteGenerator: Sendable {
 
     /// Drei Richtungen gleichzeitig statt sequenziell — der wichtigste
     /// Geschwindigkeitsfaktor.
-    private func generateLoopBatch(for request: RouteRequest, headings: [Double]) async -> [[GeoPoint]] {
+    private func generateLoopBatch(for request: RouteRequest, headings: [Double], deadline: Date) async -> [[GeoPoint]] {
         switch headings.count {
         case 0:
             return []
         case 1:
-            guard let loop = await generateLoop(for: request, headingDegrees: headings[0]) else { return [] }
+            guard let loop = await generateLoop(for: request, headingDegrees: headings[0], deadline: deadline) else { return [] }
             return [loop]
         case 2:
-            async let first = generateLoop(for: request, headingDegrees: headings[0])
-            async let second = generateLoop(for: request, headingDegrees: headings[1])
+            async let first = generateLoop(for: request, headingDegrees: headings[0], deadline: deadline)
+            async let second = generateLoop(for: request, headingDegrees: headings[1], deadline: deadline)
             return [await first, await second].compactMap { $0 }
         default:
-            async let first = generateLoop(for: request, headingDegrees: headings[0])
-            async let second = generateLoop(for: request, headingDegrees: headings[1])
-            async let third = generateLoop(for: request, headingDegrees: headings[2])
+            async let first = generateLoop(for: request, headingDegrees: headings[0], deadline: deadline)
+            async let second = generateLoop(for: request, headingDegrees: headings[1], deadline: deadline)
+            async let third = generateLoop(for: request, headingDegrees: headings[2], deadline: deadline)
             return [await first, await second, await third].compactMap { $0 }
         }
     }

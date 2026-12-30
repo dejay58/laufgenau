@@ -178,7 +178,7 @@ Offene Nutzer-Entscheidungen (s. Fragenchat): Startbasis (Web-Prototyp
 vs. direkt nativ), Garmin-Priorität, Routing-Budget, Apple-Verteilung.
 Danach: M0 starten und im Gedächtnis protokollieren.
 
-## 13. Rundkurs-Algorithmus (Stand 2026-12-30, Version 0.6.0)
+## 13. Rundkurs-Algorithmus (Stand 2026-12-30, Version 0.6.1)
 
 Die Rundkurs-Erzeugung wurde komplett neu aufgebaut, weil die alte Suche
 praktisch jede echte Runde verworfen hat (Diagnose-Logs: 410 von 507
@@ -218,3 +218,32 @@ geprüften Kandidaten abgelehnt, davon fast alle wegen falsch erkannter
 | Schönbrunn | 10 km | 2/2 | 9915 / 10000 m | 0 / 293 m |
 
 Vorher: 0 gültige Runden bei denselben Vorgaben.
+
+### 13.1 Nachbesserung 0.6.1 — warum auf dem Gerät trotzdem „keine Route"
+
+Der Testflug-Log `…20261230-190956-656C7107.jsonl` (Build 23) zeigte
+**0 von 42** Kandidaten akzeptiert. Ursachen und Gegenmaßnahmen:
+
+| Ursache im Log | Gegenmaßnahme |
+|---|---|
+| `self_intersection` bei **jedem** Kandidaten, auch beim besten (5000 m, Endabstand 384 m, `retraces=0`) mit genau `x=1` | **Start-/Zielzone (120 m)** wird bei Kreuzung und Rücklauf ausgenommen. Eine Runde *muss* dort ankommen, wo sie startet; der Server kreuzt dabei zwangsläufig die eigene Anfahrt. Die Kreuzungsposition wird dafür exakt berechnet (Parameter auf beiden Segmenten), nicht segmentweise geschätzt. |
+| `end_gap` 1104–2436 m bei gekürzten Varianten | Kürzen bleibt, aber die Überlänge wird auf 4 % bzw. 85 % des Endabstands begrenzt (unverändert) — und die Akzeptanz greift jetzt schon bei der ersten sauberen Variante. |
+| Ringe 1,6–2,5× zu lang (8174–12 597 m bei Ziel 5000) → Budget von 6 Aufrufen vor der Konvergenz verbraucht | Startradius mit Erfahrungsfaktor **1,45** (geroutete Länge ≈ 1,45 × Ringumfang), Ringformen 5/4/6/7 mit Budget 3/2/1/1, harte Obergrenze **7 Aufrufe**. |
+| `server_busy_429` ×5, `url_error_-1004` ×6, `timeout` ×2 → letzter Batch komplett leer | Gemeinsames **Drossel-Gate** (nach 429 warten *alle* Anfragen 2 s), `maxRetries` 2, Aufruf-Zeitlimit 8 s, Wiederholungsbudget 11 s; nach zwei Fehlern eines Dienstes übernimmt der andere (Budget je Dienst geteilt). |
+| Suchzeit lief auf über 200 s | Hartes Zeitbudget: 20 s je Suche, 35 s gesamt inkl. Nachbatches. |
+| 10-km-Runde mit 9824 m (1,8 % Abweichung) verworfen | Zielkorridor = 2 % der Distanz, mindestens ±25 m, höchstens **±250 m** (vorher starr ±100 m). Bei 5 km bleibt es bei ±100 m. |
+
+**Messwerte 0.6.1** (Swift-Prüfprogramm, echte Server, App-Standard
+`[.osrm, .valhalla]`):
+
+| Ort | Ziel | gültige Runden | Distanz | Ende vor Start |
+|---|---|---|---|---|
+| Prater Wien | 5 km | 2/2 | 5000 / 5000 m | 162 / 200 m |
+| Bruck an der Leitha | 5 km | 2/2 | 5000 / 5000 m | 231 / 46 m |
+| Bruck, Endabstand 0 | 5 km | 1/1 | 5046 m | 0 m (geschlossen) |
+| Innere Stadt Wien | 3 km | 2/2 | 3000 m | 240 / 224 m |
+| Schönbrunn | 10 km | 2/2 | 9851 / 9824 m | 0 m |
+| Prater, Endabstand 0 | 5 km | 1/1 | 4985 m | 0 m |
+
+Zusätzlich geprüft: Fällt OSRM komplett aus (`url_error_-1`, im Sandkasten
+reproduziert), liefert der Valhalla-Fallback in 3,9 s drei gültige 5-km-Runden.

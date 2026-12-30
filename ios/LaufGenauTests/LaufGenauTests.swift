@@ -372,6 +372,53 @@ final class LaufGenauTests: XCTestCase {
         )
         XCTAssertEqual(request.toleranceMeters, 100)
         XCTAssertTrue(request.avoidBusyRoads)
+
+        // Lange Läufe: 2 % sind bei 10 km 200 m — der frühere Deckel von
+        // 100 m hat in Schönbrunn eine geometrisch perfekte Runde verworfen.
+        let longRun = RouteRequest(
+            start: GeoPoint(latitude: 48.2, longitude: 16.37),
+            targetDistanceMeters: 10000,
+            maxElevationGainMeters: 50,
+            maxElevationRangeMeters: 50,
+            surface: .mixed,
+            trafficAvoidance: 0
+        )
+        XCTAssertEqual(longRun.toleranceMeters, 200)
+        let ultra = RouteRequest(
+            start: GeoPoint(latitude: 48.2, longitude: 16.37),
+            targetDistanceMeters: 30000,
+            maxElevationGainMeters: 50,
+            maxElevationRangeMeters: 50,
+            surface: .mixed,
+            trafficAvoidance: 0
+        )
+        XCTAssertEqual(ultra.toleranceMeters, 250)
+    }
+
+    /// Start-/Zielzone: Ein Rücklauf direkt am Start ist unvermeidbar und darf
+    /// eine Runde nicht ungültig machen; in der Streckenmitte bleibt er ein
+    /// Fehler. (Diagnose 2026-12-30: 42 von 42 Kandidaten scheiterten an genau
+    /// dieser Zählung.)
+    func testStartZoneIsExemptFromRetraceAndCrossing() {
+        func offset(_ origin: GeoPoint, east: Double, north: Double) -> GeoPoint {
+            GeoPoint(latitude: origin.latitude + north / 111_320.0,
+                     longitude: origin.longitude + east / (111_320.0 * cos(origin.latitude * .pi / 180)))
+        }
+        let origin = GeoPoint(latitude: 48.0257, longitude: 16.7787)
+        let corner = [offset(origin, east: 1000, north: 0),
+                      offset(origin, east: 1000, north: 1000),
+                      offset(origin, east: 0, north: 1000)]
+        let nearStart = [offset(origin, east: 0, north: 40),
+                         offset(origin, east: 0, north: 20)]
+        let loop = [origin] + corner + nearStart + [origin]
+        let quality = LoopGeometry.quality(of: loop)
+        XCTAssertEqual(quality.retraces, 0)
+        XCTAssertTrue(quality.isSimpleLoop)
+
+        var outAndBack: [GeoPoint] = [origin]
+        for step in 1...20 { outAndBack.append(offset(origin, east: Double(step) * 60, north: 0)) }
+        for step in (1...19).reversed() { outAndBack.append(offset(origin, east: Double(step) * 60, north: 0)) }
+        XCTAssertGreaterThan(LoopGeometry.quality(of: outAndBack).retraces, 0)
     }
 
     func testTraceAnalysisListsCrossingsInRouteOrder() {

@@ -524,7 +524,7 @@ final class RouteDetailModel: ObservableObject {
         } else {
             candidate = original
             waypoints = Self.deriveWaypoints(from: original.polyline)
-            errorText = "Die Ziel-Distanz konnte nicht innerhalb von höchstens ±100 m erreicht werden. Die vorherige Route bleibt erhalten."
+            errorText = String(format: "Die Ziel-Distanz konnte nicht innerhalb von ±%.0f m erreicht werden. Die vorherige Route bleibt erhalten.", request.toleranceMeters)
         }
         selectedWaypoint = nil
     }
