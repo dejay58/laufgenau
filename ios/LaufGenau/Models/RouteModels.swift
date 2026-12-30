@@ -104,8 +104,11 @@ struct RouteRequest: Sendable {
     /// Bei Endabstand 0 m („geschlossen") bleibt es streng: dort ist der
     /// geschlossene Ring die einzige sinnvolle Form.
     var relaxedLoopEndToleranceMeters: Double {
+        // Entscheidend ist die *Nutzereinstellung*: `effectiveLoopEndToleranceMeters`
+        // hat eine Untergrenze von 35 m, damit wäre „0 m" nicht mehr von
+        // „kleiner Wert" zu unterscheiden.
+        guard loopEndToleranceMeters > 0 else { return effectiveLoopEndToleranceMeters }
         let strict = effectiveLoopEndToleranceMeters
-        guard strict > 0 else { return strict }
         return min(1200, max(strict * 1.6, strict + 150))
     }
 
