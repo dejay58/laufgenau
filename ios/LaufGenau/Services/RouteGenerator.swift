@@ -99,6 +99,28 @@ struct RouteGenerator: Sendable {
         let simplified: Bool
     }
 
+    /// Kompakte, koordinatenlose Diagnose aller Kandidaten eines Routing-Laufs.
+    /// Die JSON-Liste wird in einem eigenen Log-Eintrag gespeichert, damit der
+    /// 800-Einträge-Ringpuffer nicht durch Einzelereignisse überlaufen wird.
+    private struct LoopCandidateDiagnostic: Encodable {
+        let candidate_index: Int
+        let candidate_kind: String
+        let simplified: Bool
+        let point_count: Int
+        let length_m: Double
+        let raw_point_count: Int
+        let raw_length_m: Double
+        let error_m: Double
+        let valid: Bool
+        let distance_accepted: Bool
+        let reasons: [String]
+        let turnaround: Bool
+        let end_gap_m: Double
+        let repeated_edges: Int
+        let revisited_cells: Int
+        let self_intersections: Int
+    }
+
     /// Ein Kandidat für eine Himmelsrichtung. Nil bedeutet: keine echte,
     /// einfache Schleife im sinnvollen Distanzbereich gefunden.
     func generateLoop(for request: RouteRequest, headingDegrees: Double) async -> [GeoPoint]? {
@@ -175,10 +197,11 @@ struct RouteGenerator: Sendable {
             from: raw,
             endpointToleranceMeters: endpointTolerance
         ) where candidate.polyline != raw {
-            routes.append((candidate.polyline, candidate.kind.rawValue, true))
+            routes.append((candidate.polyline, candidate.kind.rawValue, candidate.simplified))
         }
 
-        return routes.map { item in
+        let rawLength = polylineLengthMeters(raw)
+        let evaluations = routes.map { item -> LoopEvaluation in
             let route = item.polyline
             let length = polylineLengthMeters(route)
             let analysis = LoopAnalyzer.analyze(polyline: route)
@@ -211,15 +234,78 @@ struct RouteGenerator: Sendable {
                 simplified: item.simplified
             )
         }
+
+        // Nicht nur der bevorzugte Kandidat wird protokolliert. Die JSON-Liste
+        // enthält Rohroute und jede bereinigte Variante mit ihren Kennzahlen,
+        // ohne Koordinaten oder andere geografische Daten zu schreiben.
+        let payload = evaluations.enumerated().map { index, evaluation in
+            LoopCandidateDiagnostic(
+                candidate_index: index,
+                candidate_kind: evaluation.candidateKind,
+                simplified: evaluation.simplified,
+                point_count: evaluation.polyline.count,
+                length_m: evaluation.length,
+                raw_point_count: raw.count,
+                raw_length_m: rawLength,
+                error_m: evaluation.error,
+                valid: evaluation.valid,
+                distance_accepted: evaluation.valid
+                    && evaluation.error <= request.toleranceMeters,
+                reasons: evaluation.rejectionReasons,
+                turnaround: evaluation.hasTurnaround,
+                end_gap_m: evaluation.analysis.startEndGapMeters,
+                repeated_edges: evaluation.analysis.repeatedEdgeCount,
+                revisited_cells: evaluation.analysis.revisitedCellCount,
+                self_intersections: evaluation.analysis.selfIntersectionCount
+            )
+        }
+        var candidateJSON = "unavailable"
+        if let data = try? JSONEncoder().encode(payload),
+           let text = String(data: data, encoding: .utf8) {
+            candidateJSON = text
+        }
+        record(.geometry, "geometry_candidate_batch", request: request, fields: [
+            "candidate_count": String(evaluations.count),
+            "raw_point_count": String(raw.count),
+            "raw_length_m": String(format: "%.2f", rawLength),
+            "candidates": candidateJSON
+        ])
+        return evaluations
     }
 
-    /// Für die Diagnose wird ein gültiger Kandidat mit dem kleinsten
-    /// Distanzfehler bevorzugt; sonst der Kandidat mit den wenigsten
-    /// Ablehnungsgründen.
-    private func preferredLoopEvaluation(_ evaluations: [LoopEvaluation]) -> LoopEvaluation? {
-        evaluations.min { a, b in
-            if a.valid != b.valid { return a.valid }
-            if a.valid { return a.error < b.error }
+    /// Bevorzugt einen akzeptablen Kandidaten. Falls keiner im Distanzkorridor
+    /// liegt, bleibt eine gültige Rohroute vor einer stark verkürzten Schleife
+    /// erhalten; nur so kann die Kalibrierung deren tatsächliche Länge verwenden.
+    private func preferredValidLoopEvaluation(
+        _ evaluations: [LoopEvaluation],
+        acceptableError: Double
+    ) -> LoopEvaluation? {
+        let valid = evaluations.filter { $0.valid }
+        if let accepted = valid.filter({ $0.error <= acceptableError })
+            .min(by: { $0.error < $1.error }) {
+            return accepted
+        }
+        if let raw = valid.first(where: { $0.candidateKind == "raw" }) {
+            return raw
+        }
+        return valid.min { $0.error < $1.error }
+    }
+
+    /// Für die Diagnose wird zuerst ein akzeptabler Kandidat mit dem kleinsten
+    /// Distanzfehler bevorzugt. Ohne akzeptablen Kandidaten bleibt eine gültige
+    /// Rohroute vor einer verkürzten Variante erhalten; ungültige Kandidaten
+    /// werden nach der Zahl ihrer Ablehnungsgründe sortiert.
+    private func preferredLoopEvaluation(
+        _ evaluations: [LoopEvaluation],
+        acceptableError: Double
+    ) -> LoopEvaluation? {
+        if let valid = preferredValidLoopEvaluation(
+            evaluations,
+            acceptableError: acceptableError
+        ) {
+            return valid
+        }
+        return evaluations.min { a, b in
             if a.rejectionReasons.count != b.rejectionReasons.count {
                 return a.rejectionReasons.count < b.rejectionReasons.count
             }
@@ -227,8 +313,11 @@ struct RouteGenerator: Sendable {
         }
     }
 
-    private func bestValidLoopEvaluation(_ evaluations: [LoopEvaluation]) -> LoopEvaluation? {
-        evaluations.filter { $0.valid }.min { $0.error < $1.error }
+    private func bestValidLoopEvaluation(
+        _ evaluations: [LoopEvaluation],
+        acceptableError: Double
+    ) -> LoopEvaluation? {
+        preferredValidLoopEvaluation(evaluations, acceptableError: acceptableError)
     }
 
     /// Kalibriert eine bestimmte Rundform über mehrere Skalen. Ein ungültiger
@@ -293,7 +382,10 @@ struct RouteGenerator: Sendable {
                     )
                     scaleHadRoute = true
                     let evaluations = evaluateLoopRoute(rawRoute, for: request)
-                    guard let displayed = preferredLoopEvaluation(evaluations) else { continue }
+                    guard let displayed = preferredLoopEvaluation(
+                        evaluations,
+                        acceptableError: acceptableError
+                    ) else { continue }
                     let rawLength = polylineLengthMeters(rawRoute)
                     record(.routing, "routing_succeeded", request: request, fields: [
                         "heading": String(format: "%.1f", headingDegrees),
@@ -304,7 +396,7 @@ struct RouteGenerator: Sendable {
                         "length_m": String(format: "%.2f", rawLength),
                         "candidate_count": String(evaluations.count)
                     ])
-                    if evaluations.contains(where: { $0.simplified }) {
+                    if displayed.simplified {
                         record(.geometry, "route_simplified", request: request, fields: [
                             "heading": String(format: "%.1f", headingDegrees),
                             "shape": shapeID,
@@ -339,7 +431,10 @@ struct RouteGenerator: Sendable {
                         geometryRejections += 1
                         record(.geometry, "geometry_rejected", request: request, fields: geometryFields)
                     }
-                    if let validBest = bestValidLoopEvaluation(evaluations) {
+                    if let validBest = bestValidLoopEvaluation(
+                        evaluations,
+                        acceptableError: acceptableError
+                    ) {
                         if validBest.error < bestError {
                             best = LoopSearchResult(polyline: validBest.polyline, length: validBest.length)
                             bestError = validBest.error

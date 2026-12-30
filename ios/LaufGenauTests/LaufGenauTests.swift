@@ -598,6 +598,55 @@ final class LaufGenauTests: XCTestCase {
         })
     }
 
+    func testRouteSimplifierDoesNotCollapseLongClosedRoute() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        var raw: [GeoPoint] = [origin]
+        // Eine lange, bereits geschlossene Route ohne wiederholte innere Knoten.
+        // Der Endpunkt ist absichtlich derselbe GeoPoint wie der Startpunkt.
+        for index in 0..<40 {
+            let angle = Double(index) * 2 * Double.pi / 40
+            raw.append(offset(
+                origin,
+                eastMeters: cos(angle) * 1_000,
+                northMeters: sin(angle) * 1_000
+            ))
+        }
+        raw.append(origin)
+
+        XCTAssertEqual(RouteSimplifier.eraseExactLoops(raw), raw)
+        let candidates = RouteSimplifier.simplifiedCandidates(
+            from: raw,
+            endpointToleranceMeters: 0
+        )
+        XCTAssertTrue(candidates.contains {
+            $0.kind == .closed && $0.polyline == raw
+        })
+    }
+
+    func testRouteSimplifierKeepsLongRouteAndSeparateStartReturnLoops() {
+        let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
+        let a = offset(origin, eastMeters: 1_000, northMeters: 0)
+        let b = offset(origin, eastMeters: 1_000, northMeters: 1_000)
+        let c = offset(origin, eastMeters: -1_000, northMeters: 1_000)
+        let d = offset(origin, eastMeters: -1_000, northMeters: 0)
+        let firstLoop = [origin, a, b, origin]
+        let secondLoop = [origin, c, d, origin]
+        let raw = [origin, a, b, origin, c, d, origin]
+
+        // Der wiederholte Startpunkt darf nicht den Weg davor löschen.
+        XCTAssertEqual(RouteSimplifier.eraseExactLoops(raw), raw)
+        let candidates = RouteSimplifier.simplifiedCandidates(
+            from: raw,
+            endpointToleranceMeters: 0
+        )
+        XCTAssertTrue(candidates.contains { $0.polyline == raw })
+        XCTAssertTrue(candidates.contains { $0.polyline == firstLoop })
+        XCTAssertTrue(candidates.contains { $0.polyline == secondLoop })
+        for candidate in candidates {
+            XCTAssertTrue(RouteSimplifier.containsOnlyOriginalEdges(raw, candidate.polyline))
+        }
+    }
+
     func testLoopGeneratorReturnsSimplifiedValidLoop() async {
         let origin = GeoPoint(latitude: 48.2, longitude: 16.37)
         let a = offset(origin, eastMeters: 100, northMeters: 0)
@@ -616,12 +665,15 @@ final class LaufGenauTests: XCTestCase {
             routeKind: .loopNoTurnaround,
             loopEndToleranceMeters: 0
         )
-        let route = await RouteGenerator(provider: FixedLoopProvider(points: raw))
-            .generateLoop(for: request, headingDegrees: 30)
+        let diagnostics = RouteDiagnostics(requestID: "test-simplified-loop")
+        var generator = RouteGenerator(provider: FixedLoopProvider(points: raw))
+        generator.diagnostics = diagnostics
+        let route = await generator.generateLoop(for: request, headingDegrees: 30)
 
         XCTAssertEqual(route, expected)
         XCTAssertTrue(LoopAnalyzer.analyze(polyline: route ?? []).isSimpleLoop)
         XCTAssertFalse((route ?? []).isEmpty)
+        XCTAssertEqual(diagnostics.value("geometry_candidate_batch"), 1)
     }
 
     func testRouteDiagnosticsKeepFailureCategoriesSeparate() {
