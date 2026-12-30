@@ -13,10 +13,10 @@ struct OSRMRoutingProvider: RoutingProvider {
 
     /// Zeitlimit für einen einzelnen HTTP-Aufruf. Ohne Deckel konnte ein
     /// hängender Aufruf das Zeitbudget der ganzen Suche überschreiten.
-    var requestTimeout: TimeInterval = 8
+    var requestTimeout: TimeInterval = 5
 
     /// Harte Wanduhr-Grenze für einen Aufruf samt Wiederholungen.
-    var retryBudget: TimeInterval = 11
+    var retryBudget: TimeInterval = 5
     /// Fußgänger-Costing bevorzugt Footways/Sidewalks und damit möglichst
     /// Seitenstraßen. Bei false bleibt das bisherige OSRM-Routing aktiv.
     var preferSideRoads = false

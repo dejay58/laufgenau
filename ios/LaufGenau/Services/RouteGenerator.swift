@@ -153,9 +153,27 @@ struct RouteGenerator: Sendable {
         }
 
         var variants: [LoopCandidate] = [make(cleaned, trimmedMeters: 0)]
-        if cleanedLength > target {
-            let trimmed = LoopGeometry.trimTail(cleaned, to: target)
-            variants.append(make(trimmed, trimmedMeters: cleanedLength - polylineLengthMeters(trimmed)))
+        if cleanedLength > target - acceptableDistanceError(for: request) {
+            // (a) exakt auf die Zieldistanz kürzen
+            if cleanedLength > target {
+                let trimmed = LoopGeometry.trimTail(cleaned, to: target)
+                variants.append(make(trimmed, trimmedMeters: cleanedLength - polylineLengthMeters(trimmed)))
+            }
+            // (b) im Toleranzkorridor den startnächsten Schnitt suchen —
+            //     das ist der Kandidat, der den Endabstand einhält.
+            if let near = LoopGeometry.trimTailNearStart(
+                cleaned,
+                targetMeters: target,
+                toleranceMeters: acceptableDistanceError(for: request) * 0.95
+            ) {
+                let alreadyPresent = variants.contains { variant in
+                    abs(variant.length - near.length) < 1
+                        && abs(variant.quality.endGapMeters - near.endGap) < 1
+                }
+                if !alreadyPresent || near.endGap < gapLimit {
+                    variants.append(make(near.polyline, trimmedMeters: cleanedLength - near.length))
+                }
+            }
         }
         return variants
     }
@@ -361,6 +379,22 @@ struct RouteGenerator: Sendable {
                 }
             }
             if usedCalls >= callsPerHeading { break }
+        }
+
+        // Nur der Endabstand zu groß? Dann ist die Runde trotzdem brauchbar:
+        // Der Läufer geht das letzte Stück zu Fuß, statt gar keine Route zu
+        // bekommen. Die Distanz und die Geometrie stimmen.
+        if let relaxed = best,
+           relaxed.reasons.allSatisfy({ $0 == "end_gap" }),
+           relaxed.quality.endGapMeters <= request.relaxedLoopEndToleranceMeters {
+            record(.generation, "loop_search_relaxed_gap", request: request, fields: [
+                "heading": String(format: "%.1f", headingDegrees),
+                "length_m": String(format: "%.2f", relaxed.length),
+                "end_gap_m": String(format: "%.2f", relaxed.quality.endGapMeters),
+                "end_gap_limit_m": String(format: "%.2f", request.effectiveLoopEndToleranceMeters),
+                "relaxed_limit_m": String(format: "%.2f", request.relaxedLoopEndToleranceMeters)
+            ])
+            return relaxed.polyline
         }
 
         record(.generation, "loop_search_failed", request: request, fields: [

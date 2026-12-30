@@ -178,7 +178,7 @@ Offene Nutzer-Entscheidungen (s. Fragenchat): Startbasis (Web-Prototyp
 vs. direkt nativ), Garmin-Priorität, Routing-Budget, Apple-Verteilung.
 Danach: M0 starten und im Gedächtnis protokollieren.
 
-## 13. Rundkurs-Algorithmus (Stand 2026-12-30, Version 0.6.1)
+## 13. Rundkurs-Algorithmus (Stand 2026-12-30, Version 0.6.2)
 
 Die Rundkurs-Erzeugung wurde komplett neu aufgebaut, weil die alte Suche
 praktisch jede echte Runde verworfen hat (Diagnose-Logs: 410 von 507
@@ -244,6 +244,34 @@ Der Testflug-Log `…20261230-190956-656C7107.jsonl` (Build 23) zeigte
 | Innere Stadt Wien | 3 km | 2/2 | 3000 m | 240 / 224 m |
 | Schönbrunn | 10 km | 2/2 | 9851 / 9824 m | 0 m |
 | Prater, Endabstand 0 | 5 km | 1/1 | 4985 m | 0 m |
+
+### 13.2 Nachbesserung 0.6.2 — der Blocker war der Rückweg, nicht die Geometrie
+
+Log der Geräte-Sitzung `BA898521…` (Build 24, 19:44:13–19:44:56Z): 54
+Geometrieprüfungen, alle verworfen — aber **keine einzige mehr wegen einer
+Kreuzung in der Start-/Zielzone**. Die gekürzten Varianten waren geometrisch
+sauber (`x=0`, `retraces=0`, exakt 5000,00 m) und scheiterten nur am
+**Endabstand**: 315,64 / 348,69 / 384,11 / 473,42 / 514,05 / 548,88 m bei
+erlaubten 300 m.
+
+| Ursache | Gegenmaßnahme |
+|---|---|
+| „Auf 5000 m kürzen" ≠ „nah am Start enden". 68 m früher geschnitten (Länge 4932 m, noch im ±100-m-Korridor) wäre der Abstand kleiner gewesen. | `LoopGeometry.trimTailNearStart`: sucht im Korridor `Ziel ± Toleranz` den **startnächsten** Schnitt (Abstand schlägt Genauigkeit). Zusätzliche Variante neben dem exakten Schnitt. |
+| Ein Netzfehler kostete 10 s und fraß das Budget des anderen Dienstes | `requestTimeout` 5 s, `retryBudget` 5 s (vorher 8/11 s) |
+| 315 m statt 300 m → „keine Route" | **Weicher Endabstand:** `relaxedLoopEndToleranceMeters = 1,6 × Wunsch (min. +150 m, max. 1200 m)`; bei Endabstand 0 m bleibt es streng. Kandidaten im engen Korridor werden zuerst gelistet, die mit längerem Rückweg danach (nach Abstand sortiert). Die App zeigt den Endabstand an. |
+
+**Messung 0.6.2** (Swift-Prüfprogramm, echte Server, App-Standard):
+
+| Fall | Runden | Ergebnis |
+|---|---|---|
+| Bruck 5 km / 300 m | 2 | 5000 m (231 m) / 5000 m (46 m) |
+| Bruck 5 km / 0 m | 1 | 5046 m (geschlossen) |
+| Bruck 10 km / 300 m | 1 | 10167 m (225 m) |
+| Prater 5 km / 300 m | 2 | 4985 m (0 m) + 5000 m (403 m, weich) |
+| Innere Stadt 3 km / 300 m | 2 | 3000 m (240 m) / 3000 m (224 m) |
+| Schönbrunn 10 km / 300 m | 2 | 9851 m (0 m) / 9824 m (0 m) |
+
+**6 von 6** Fällen liefern mindestens eine Runde im engen Endabstand.
 
 Zusätzlich geprüft: Fällt OSRM komplett aus (`url_error_-1`, im Sandkasten
 reproduziert), liefert der Valhalla-Fallback in 3,9 s drei gültige 5-km-Runden.

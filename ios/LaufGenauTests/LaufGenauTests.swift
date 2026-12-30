@@ -395,6 +395,55 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertEqual(ultra.toleranceMeters, 250)
     }
 
+    /// Weicher Endabstand: Der Wunschwert bleibt streng, aber eine Runde mit
+    /// längerem Rückweg wird nicht mehr komplett verworfen (Log 2026-12-30:
+    /// 315/348 m Rückweg bei 300 m Limit → „keine Route").
+    func testEndGapIsSoftAboveZero() {
+        func request(gap: Double) -> RouteRequest {
+            RouteRequest(
+                start: GeoPoint(latitude: 48.2, longitude: 16.37),
+                targetDistanceMeters: 5000,
+                maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+                surface: .mixed, trafficAvoidance: 0,
+                routeKind: .loopNoTurnaround, loopEndToleranceMeters: gap
+            )
+        }
+        XCTAssertEqual(request(gap: 300).effectiveLoopEndToleranceMeters, 300)
+        XCTAssertEqual(request(gap: 300).relaxedLoopEndToleranceMeters, 480)
+        // Endabstand 0 heißt „geschlossen" — dort bleibt es streng.
+        XCTAssertEqual(request(gap: 0).relaxedLoopEndToleranceMeters,
+                       request(gap: 0).effectiveLoopEndToleranceMeters)
+    }
+
+    /// Abstandsbewusstes Kürzen: Von zwei Schnittpunkten im Toleranzkorridor
+    /// gewinnt der startnächste, nicht der exakt auf der Zieldistanz.
+    func testTrimPrefersCutNearStart() {
+        func offset(_ origin: GeoPoint, east: Double, north: Double) -> GeoPoint {
+            GeoPoint(latitude: origin.latitude + north / 111_320.0,
+                     longitude: origin.longitude + east / (111_320.0 * cos(origin.latitude * .pi / 180)))
+        }
+        let origin = GeoPoint(latitude: 48.0257, longitude: 16.7787)
+        // Rechteck 500 x 900 -> 2800 m, danach ein 700-m-Schwanz nach Osten
+        var ring: [GeoPoint] = [
+            origin,
+            offset(origin, east: 500, north: 0),
+            offset(origin, east: 500, north: 900),
+            offset(origin, east: 0, north: 900),
+            offset(origin, east: 0, north: 0)
+        ]
+        for step in 1...35 { ring.append(offset(origin, east: Double(step) * 20, north: 0)) }
+        let total = polylineLengthMeters(ring)
+        // 650 m Schwanz weg: Der Ring schließt bei 2800 m, das liegt im
+        // Korridor 2850 ± 95 — dort ist derAbstand zum Start 0 m.
+        let target = total - 650
+        let near = LoopGeometry.trimTailNearStart(ring, targetMeters: target, toleranceMeters: 95)
+        XCTAssertNotNil(near)
+        guard let near else { return }
+        XCTAssertEqual(near.length, target, accuracy: 100)
+        XCTAssertLessThan(near.endGap, 20,
+                          "Schnitt am Ringende statt auf der Zieldistanz")
+    }
+
     /// Start-/Zielzone: Ein Rücklauf direkt am Start ist unvermeidbar und darf
     /// eine Runde nicht ungültig machen; in der Streckenmitte bleibt er ein
     /// Fehler. (Diagnose 2026-12-30: 42 von 42 Kandidaten scheiterten an genau

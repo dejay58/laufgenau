@@ -557,7 +557,20 @@ struct ContentView: View {
         for request: RouteRequest,
         diagnostics: RouteDiagnostics? = nil
     ) -> [RouteCandidate] {
-        return candidates.filter { candidate in
+        let valid = strictAndRelaxedCandidates(candidates, for: request, diagnostics: diagnostics)
+        return valid
+    }
+
+    /// Trennt Kandidaten innerhalb des gewünschten Endabstands von denen mit
+    /// längerem Rückweg. Erstere behalten ihre Reihenfolge, letztere werden
+    /// nach Endabstand sortiert — sie sind die Reserve, damit „keine Route"
+    /// nicht mehr vorkommt.
+    private func strictAndRelaxedCandidates(
+        _ candidates: [RouteCandidate],
+        for request: RouteRequest,
+        diagnostics: RouteDiagnostics? = nil
+    ) -> [RouteCandidate] {
+        let filtered = candidates.filter { candidate in
             let distanceValid = candidate.hasTargetDistance(for: request)
             if !distanceValid {
                 diagnostics?.record(.distance, "final_distance_outside_tolerance", fields: [
@@ -586,6 +599,22 @@ struct ContentView: View {
             }
             return valid
         }
+        guard request.routeKind == .loopNoTurnaround else { return filtered }
+        let limit = request.effectiveLoopEndToleranceMeters
+        func gap(_ candidate: RouteCandidate) -> Double {
+            guard let first = candidate.polyline.first, let last = candidate.polyline.last else { return 0 }
+            return haversineMeters(first, last)
+        }
+        let strict = filtered.filter { gap($0) <= limit }
+        let relaxed = filtered.filter { gap($0) > limit }.sorted { gap($0) < gap($1) }
+        if !relaxed.isEmpty {
+            diagnostics?.record(.geometry, "final_relaxed_gap_candidates", fields: [
+                "count": String(relaxed.count),
+                "best_gap_m": String(format: "%.2f", gap(relaxed[0])),
+                "limit_m": String(format: "%.2f", limit)
+            ])
+        }
+        return strict + relaxed
     }
 
     private func makeDiagnosticSummary(_ diagnostics: RouteDiagnostics, resultCount: Int) -> String {

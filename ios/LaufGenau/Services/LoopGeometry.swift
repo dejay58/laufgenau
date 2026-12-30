@@ -196,6 +196,50 @@ enum LoopGeometry {
     /// Kürzt die Strecke am Ende exakt auf `targetMeters`.
     /// Es entstehen keine neuen Wege: nur vorhandene Punkte und interpolierte
     /// Punkte auf vorhandenen Segmenten.
+    /// Kürzt den Schwanz **abstandsbewusst**: Gesucht ist ein Schnittpunkt,
+    /// dessen Länge im Korridor `target ± tolerance` liegt und der dem Start
+    /// möglichst nahe kommt.
+    ///
+    /// Warum das nötig ist (Log 2026-12-30, Build 24): Auf exakt 5000 m zu
+    /// kürzen ist nicht dasselbe wie „nah am Start zu enden“. Bei einem
+    /// 5468-m-Ring ergab der Schnitt auf 5000 m einen Endabstand von 315 m
+    /// (Limits 300 m) — 68 m früher geschnitten wäre die Länge 5000 − 68 m
+    /// (noch im ±100-m-Korridor) und der Abstand kleiner gewesen. Genau diese
+    /// Freiheit nutzt diese Funktion.
+    static func trimTailNearStart(
+        _ points: [GeoPoint],
+        targetMeters: Double,
+        toleranceMeters: Double
+    ) -> (polyline: [GeoPoint], length: Double, endGap: Double)? {
+        guard points.count >= 3, targetMeters > 0 else { return nil }
+        let start = points[0]
+        let tolerance = max(0, toleranceMeters)
+        let lower = targetMeters - tolerance
+        let upper = targetMeters + tolerance
+        let cumulative = cumulativeDistances(points)
+        guard let total = cumulative.last, total > lower else { return nil }
+
+        var bestIndex: Int?
+        var bestGap = Double.infinity
+        var bestError = Double.infinity
+        for index in 2..<points.count {
+            let along = cumulative[index]
+            guard along >= lower, along <= upper else { continue }
+            let gap = haversineMeters(start, points[index])
+            let error = abs(along - targetMeters)
+            // Abstand schlägt Genauigkeit: Ein Endpunkt 40 m näher am Start ist
+            // mehr wert als 5 m exaktere Länge.
+            if gap < bestGap - 1 || (abs(gap - bestGap) <= 1 && error < bestError) {
+                bestGap = gap
+                bestError = error
+                bestIndex = index
+            }
+        }
+        guard let index = bestIndex else { return nil }
+        let polyline = Array(points[0...index])
+        return (polyline, cumulative[index], haversineMeters(start, points[index]))
+    }
+
     static func trimTail(_ points: [GeoPoint], to targetMeters: Double) -> [GeoPoint] {
         let total = polylineLengthMeters(points)
         guard points.count >= 2, targetMeters > 0, total > targetMeters else { return points }

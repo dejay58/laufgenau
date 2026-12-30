@@ -96,6 +96,19 @@ struct RouteRequest: Sendable {
     /// OSRM denselben Start- und Zielpunkt minimal unterschiedlich snapt.
     var effectiveLoopEndToleranceMeters: Double { max(loopEndToleranceMeters, 35) }
 
+    /// Weiche Obergrenze für den Endabstand. Der Wert aus den Einstellungen
+    /// bleibt der Wunsch; wenn das Straßennetz keinen Schnitt zulässt, der
+    /// beides erfüllt (Distanz **und** enger Rückweg), wird eine Runde mit
+    /// längerem Rückweg trotzdem angeboten — die App zeigt den Endabstand an.
+    ///
+    /// Bei Endabstand 0 m („geschlossen") bleibt es streng: dort ist der
+    /// geschlossene Ring die einzige sinnvolle Form.
+    var relaxedLoopEndToleranceMeters: Double {
+        let strict = effectiveLoopEndToleranceMeters
+        guard strict > 0 else { return strict }
+        return min(1200, max(strict * 1.6, strict + 150))
+    }
+
     init(
         start: GeoPoint,
         targetDistanceMeters: Double,
@@ -180,6 +193,8 @@ struct RouteCandidate: Sendable {
         guard routeKind == .loopNoTurnaround else { return true }
         guard loopAnalysis.isSimpleLoop else { return false }
         guard let first = polyline.first, let last = polyline.last else { return false }
-        return haversineMeters(first, last) <= request.effectiveLoopEndToleranceMeters
+        // Weiche Grenze: Lieber eine echte Runde mit etwas längerem Rückweg
+        // zum Start als „keine Route". Die App zeigt den Endabstand an.
+        return haversineMeters(first, last) <= request.relaxedLoopEndToleranceMeters
     }
 }
