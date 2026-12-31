@@ -77,13 +77,15 @@ struct RouteScorer: Sendable {
         } else {
             let gainTooHigh = stats.gain > request.maxElevationGainMeters
             let rangeTooHigh = stats.range > request.maxElevationRangeMeters
-            let overBudget = gainTooHigh || rangeTooHigh
+            // Grenze ist ausschließlich der Höhenunterschied.
+            let overBudget = rangeTooHigh
             record(.elevation, overBudget ? "elevation_budget_rejected" : "elevation_accepted", request: request, fields: [
                 "gain_m": String(format: "%.2f", stats.gain),
                 "range_m": String(format: "%.2f", stats.range),
                 "max_gain_m": String(format: "%.2f", request.maxElevationGainMeters),
                 "max_range_m": String(format: "%.2f", request.maxElevationRangeMeters),
                 "gain_over_budget": gainTooHigh ? "true" : "false",
+                "budget_basis": "range",
                 "range_over_budget": rangeTooHigh ? "true" : "false"
             ])
         }
@@ -113,12 +115,10 @@ struct RouteScorer: Sendable {
             let aDistanceOK = a.hasTargetDistance(for: request)
             let bDistanceOK = b.hasTargetDistance(for: request)
             if aDistanceOK != bDistanceOK { return aDistanceOK }
-            let aOK = a.hasElevationData
-                && a.elevationGainMeters <= request.maxElevationGainMeters
-                && a.elevationRangeMeters <= request.maxElevationRangeMeters
-            let bOK = b.hasElevationData
-                && b.elevationGainMeters <= request.maxElevationGainMeters
-                && b.elevationRangeMeters <= request.maxElevationRangeMeters
+            // Nur der Höhenunterschied zählt (höchster − tiefster Punkt);
+            // der Anstieg wird angezeigt, aber nicht als Grenze benutzt.
+            let aOK = request.elevationWithinBudget(a)
+            let bOK = request.elevationWithinBudget(b)
             if aOK != bOK { return aOK }
             if request.avoidBusyRoads, let aBusy = a.busyRoadShare, let bBusy = b.busyRoadShare,
                aBusy != bBusy {

@@ -395,6 +395,38 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertEqual(ultra.toleranceMeters, 250)
     }
 
+    /// Grenze ist ausschließlich der Höhenunterschied (höchster minus
+    /// tiefster Punkt) — nicht die Summe der Bergauf-Meter.
+    /// Log 2026-12-31: 9,9-km-Runde mit 38 m Höhenunterschied wurde wegen
+    /// 51 m *Anstieg* verworfen.
+    func testElevationBudgetUsesRangeOnly() {
+        let request = RouteRequest(
+            start: GeoPoint(latitude: 48.2, longitude: 16.37),
+            targetDistanceMeters: 10000,
+            maxElevationGainMeters: 50, maxElevationRangeMeters: 50,
+            surface: .mixed, trafficAvoidance: 0,
+            routeKind: .loopNoTurnaround, loopEndToleranceMeters: 300
+        )
+        let polyline = [GeoPoint(latitude: 48.2, longitude: 16.37),
+                        GeoPoint(latitude: 48.201, longitude: 16.371),
+                        GeoPoint(latitude: 48.2, longitude: 16.37)]
+        func candidate(gain: Double, range: Double) -> RouteCandidate {
+            RouteCandidate(polyline: polyline, distanceMeters: 10000,
+                           elevationGainMeters: gain, elevationRangeMeters: range,
+                           surfaceShares: nil, busyRoadShare: nil, maneuvers: [],
+                           routeKind: .loopNoTurnaround, loopAnalysis: LoopAnalyzer.analyze(polyline: polyline))
+        }
+        // 51 m Anstieg, aber nur 38 m Höhenunterschied -> im Budget
+        XCTAssertTrue(request.elevationWithinBudget(candidate(gain: 51, range: 38)))
+        // 57,75 m Höhenunterschied -> über Budget, aber innerhalb der Toleranz
+        XCTAssertFalse(request.elevationWithinBudget(candidate(gain: 87, range: 57.75)))
+        XCTAssertTrue(request.elevationWithinTolerance(candidate(gain: 87, range: 57.75)))
+        // 78 m Höhenunterschied -> auch mit Toleranz zu viel
+        XCTAssertFalse(request.elevationWithinTolerance(candidate(gain: 120, range: 78)))
+        // Ohne Höhendaten nie „im Budget"
+        XCTAssertFalse(request.elevationWithinBudget(candidate(gain: -1, range: -1)))
+    }
+
     /// Höhenbudget: 1 m über dem Wunsch darf keine Runde vernichten
     /// (Log 2026-12-31: 10-km-Runde mit 51,00 m Anstieg bei Budget 50 m).
     func testElevationBudgetTolerance() {

@@ -298,11 +298,18 @@ und dann verworfen:
 | 2 | 9885,26 m | 0,00 m | **51,00 m** | 38,20 m |
 
 Runde 2 scheiterte an **einem Meter** (51 statt 50) → „keine Route".
-Gegenmaßnahmen: `elevationToleranceMeters = max(10 m, 15 %)` und eine
+**Nutzerentscheidung 2026-12-31:** Es zählt **nur der Höhenunterschied**
+(höchster minus tiefster Punkt). Die Summe aller Bergauf-Meter („Anstieg")
+wird weiter angezeigt, aber nicht mehr als Grenze benutzt — sie hängt an der
+Zahl der Wellen und am DEM-Rauschen, nicht an der Steilheit. Damit wäre die
+9,9-km-Runde mit 38 m Höhenunterschied (und 51 m Anstieg) sofort gültig gewesen.
+
+Gegenmaßnahmen: `elevationToleranceMeters = max(10 m, 15 %)` auf den
+Höhenunterschied, `RouteRequest.elevationWithinBudget/Tolerance`, und eine
 dreistufige Auswahl in `ContentView`: (1) im Budget, (2) Budget + Toleranz,
-(3) notfalls die flachste gefundene Runde mit sichtbarem Hinweis
-„über Höhenbudget". Ereignisse: `elevation_tolerance_used`,
-`elevation_relaxed_used`.
+(3) notfalls die flachste gefundene Runde — **in beiden Ausnahmefällen mit
+sichtbarem Hinweis** über der Liste („Keine Runde unter 50 m Höhenunterschied
+gefunden …"). Ereignisse: `elevation_tolerance_used`, `elevation_relaxed_used`.
 
 **0.6.3 — deutsche Klartext-Labels:** `surfaceLabel(for:)` übersetzt die rohen
 Valhalla/OSM-Oberflächen-Tags (`paved_smooth` → „Asphalt glatt", `paved` →

@@ -26,6 +26,7 @@ struct ContentView: View {
     @State private var generateAfterPick = false
     @State private var hasRequestedInitialFix = false
     @State private var generationFailed = false
+    @State private var elevationNotice: String?
 
     private let wienFallback = GeoPoint(latitude: 48.218, longitude: 16.393)
 
@@ -104,6 +105,9 @@ struct ContentView: View {
                     Stepper(value: $settingsStore.maxElevationMeters, in: 0...300, step: 10) {
                         Text("Max. Höhenunterschied: \(Int(settingsStore.maxElevationMeters)) m")
                     }
+                    Text("Höhenunterschied = höchster minus tiefster Punkt der Runde. Der Anstieg (Summe aller Bergauf-Meter) wird nur angezeigt, nicht begrenzt.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     if settingsStore.routeKind == .loopNoTurnaround {
                         Picker("Distanz zum Startpunkt", selection: $settingsStore.loopEndToleranceMeters) {
                             ForEach(0...10, id: \.self) { index in
@@ -153,6 +157,15 @@ struct ContentView: View {
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
+                    if let notice = elevationNotice, !results.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "mountain.2")
+                                .foregroundStyle(.orange)
+                            Text(notice)
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        }
+                    }
                     ForEach(Array(results.enumerated()), id: \.offset) { index, candidate in
                         NavigationLink {
                             if let request = lastRequest {
@@ -191,8 +204,7 @@ struct ContentView: View {
                                              candidate.elevationGainMeters, candidate.elevationRangeMeters)
                                     : "Höhen Daten nicht verfügbar"
                                 let elevationWarning = candidate.hasElevationData
-                                    && (candidate.elevationGainMeters > settingsStore.maxElevationMeters
-                                        || candidate.elevationRangeMeters > settingsStore.maxElevationMeters)
+                                    && candidate.elevationRangeMeters > settingsStore.maxElevationMeters
                                     ? " · über Höhenbudget!" : ""
                                 let crossingText = candidate.crossings.map { "\($0.count) Überquerungen" }
                                     ?? "Überquerungen unbekannt"
@@ -446,11 +458,8 @@ struct ContentView: View {
         var candidates = await scoreLoops(initialLoops, for: request, with: scorer, diagnostics: diagnostics)
         var ranked = validCandidates(scorer.ranked(candidates, for: request), for: request, diagnostics: diagnostics)
 
-        let elevationOK: (RouteCandidate) -> Bool = {
-            $0.hasElevationData
-                && $0.elevationGainMeters <= request.maxElevationGainMeters
-                && $0.elevationRangeMeters <= request.maxElevationRangeMeters
-        }
+        // Nur der Höhenunterschied (höchster − tiefster Punkt) zählt.
+        let elevationOK: (RouteCandidate) -> Bool = { request.elevationWithinBudget($0) }
         // Höhe und echte Runde sind harte Vorgaben. Fehlt beides in der
         // ersten Auswahl, werden gezielt weitere Richtungen gesucht.
         let needsMore = ranked.count < 3 || !ranked.contains(where: elevationOK)
@@ -506,21 +515,25 @@ struct ContentView: View {
         // 3. notfalls die flachste gefundene Runde mit sichtbarem Hinweis.
         let usable = ranked.filter { $0.hasTargetDistance(for: request) }
         let withinBudget = usable.filter(elevationOK)
+        elevationNotice = nil
         if !withinBudget.isEmpty {
             results = Array(withinBudget.prefix(3))
         } else {
             let tolerance = request.elevationToleranceMeters
-            let withinTolerance = usable.filter {
-                $0.hasElevationData
-                    && $0.elevationGainMeters <= request.maxElevationGainMeters + tolerance
-                    && $0.elevationRangeMeters <= request.maxElevationRangeMeters + tolerance
-            }
+            let withinTolerance = usable.filter { request.elevationWithinTolerance($0) }
             if !withinTolerance.isEmpty {
                 results = Array(withinTolerance.prefix(3))
+                elevationNotice = String(
+                    format: "Keine Runde unter %.0f m Höhenunterschied gefunden. Die flachste gefundene Runde liegt bei %.0f m (Toleranz %.0f m).",
+                    request.maxElevationRangeMeters,
+                    withinTolerance[0].elevationRangeMeters,
+                    tolerance
+                )
                 diagnostics.record(.elevation, "elevation_tolerance_used", fields: [
                     "count": String(withinTolerance.count),
                     "tolerance_m": String(format: "%.2f", tolerance),
-                    "best_gain_m": String(format: "%.2f", withinTolerance[0].elevationGainMeters)
+                    "best_gain_m": String(format: "%.2f", withinTolerance[0].elevationGainMeters),
+                    "best_range_m": String(format: "%.2f", withinTolerance[0].elevationRangeMeters)
                 ])
             } else {
                 // Flachste Kandidaten zuerst — die Liste zeigt „über Höhenbudget".
@@ -530,6 +543,11 @@ struct ContentView: View {
                 }
                 results = Array(flattest.prefix(2))
                 if let first = flattest.first {
+                    elevationNotice = String(
+                        format: "In dieser Gegend gibt es keine Runde unter %.0f m Höhenunterschied (höchster minus tiefster Punkt). Die flachste gefundene Runde hat %.0f m — sie wird trotzdem angeboten.",
+                        request.maxElevationRangeMeters,
+                        first.elevationRangeMeters
+                    )
                     diagnostics.record(.elevation, "elevation_relaxed_used", fields: [
                         "count": String(flattest.count),
                         "gain_m": String(format: "%.2f", first.elevationGainMeters),
