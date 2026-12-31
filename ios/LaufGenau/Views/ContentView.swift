@@ -36,268 +36,23 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Standort") {
-                    LaufMapView(
-                        polyline: [],
-                        userLocation: displayStart,
-                        centerPoint: displayStart ?? wienFallback
-                    )
-                    .frame(height: 240)
-                    .listRowInsets(EdgeInsets())
-
-                    if isLocating {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("GPS wird ermittelt … im Gebäude kann es einen Moment dauern (grober Fix möglich).")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else if let startPoint, startPointSource.hasPrefix("Karte") {
-                        Text(String(format: "Startpunkt per Karte gesetzt: %.5f, %.5f",
-                                    startPoint.latitude, startPoint.longitude))
-                            .font(.footnote)
-                    } else if let fix = locationManager.lastFix {
-                        let grob = fix.accuracyMeters > 65 ? " (grobe Ermittlung, z. B. Gebäude)" : ""
-                        Text(String(format: "Standort: %.5f, %.5f (±%.0f m)%@",
-                                    fix.point.latitude, fix.point.longitude, fix.accuracyMeters, grob))
-                    } else {
-                        Text("Noch kein Standort — bitte ermitteln oder auf der Karte wählen.")
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if locationManager.authorization == .denied
-                        || locationManager.authorization == .restricted {
-                        Text("Standort ist nicht freigegeben. Bitte in den iPhone-Einstellungen erlauben — oder den Startpunkt auf der Karte wählen.")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
-
-                    HStack(spacing: 12) {
-                        Button(isLocating ? "Ermittle …" : "Standort erneut ermitteln") {
-                            Task { @MainActor in await acquireLocationAtStart() }
-                        }
-                        .disabled(isLocating)
-                        Button("Startpunkt auf Karte wählen") {
-                            showingStartPicker = true
-                        }
-                        .disabled(isGenerating)
-                    }
-                    if startPointSource.hasPrefix("Karte") {
-                        Button("Manuellen Start verwerfen", role: .destructive) {
-                            startPoint = nil
-                            startPointSource = ""
-                        }
-                    }
+            ScrollView {
+                VStack(spacing: 16) {
+                    locationCard
+                    runCard
+                    optionsCard
+                    resultsSection
+                    favoritesSection
+                    diagnosticsSection
                 }
-                Section("Dein Lauf") {
-                    Stepper(value: $settingsStore.targetKm, in: 1...30, step: 0.5) {
-                        Text("Distanz: \(settingsStore.targetKm, specifier: "%.1f") km")
-                    }
-                    Picker("Streckenart", selection: $settingsStore.routeKind) {
-                        ForEach(RouteKind.allCases, id: \.self) { kind in
-                            Text(kind.titleDE).tag(kind)
-                        }
-                    }
-                    Text(settingsStore.routeKind.detailDE)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Stepper(value: $settingsStore.maxElevationMeters, in: 0...300, step: 10) {
-                        Text("Max. Höhenunterschied: \(Int(settingsStore.maxElevationMeters)) m")
-                    }
-                    Text("Höhenunterschied = höchster minus tiefster Punkt der Runde. Der Anstieg (Summe aller Bergauf-Meter) wird nur angezeigt, nicht begrenzt.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    if settingsStore.routeKind == .loopNoTurnaround {
-                        Picker("Distanz zum Startpunkt", selection: $settingsStore.loopEndToleranceMeters) {
-                            ForEach(0...10, id: \.self) { index in
-                                let meters = Double(index * 100)
-                                Text("max. \(Int(meters)) Meter").tag(meters)
-                            }
-                        }
-                        Text("Maximaler Abstand zum Startpunkt: max. \(Int(settingsStore.loopEndToleranceMeters)) Meter. 0 Meter = zurück zum Start.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section("Untergrund") {
-                    Picker("Oberfläche", selection: $settingsStore.surface) {
-                        ForEach(SurfacePreset.allCases, id: \.self) { preset in
-                            Text(preset.titleDE).tag(preset)
-                        }
-                    }
-                    Text("Oberfläche und Verkehr fließen in die Bewertung der Route ein.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("Verkehr") {
-                    Toggle("Viel befahrene Straßen meiden", isOn: $settingsStore.avoidBusyRoads)
-                    Text("Wenn möglich werden Seiten-, Wohn- und Fußwege gegenüber Hauptstraßen bevorzugt. Die Distanz- und Höhengrenzen bleiben dabei unverändert.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if let best = results.first {
-                    Section("Karte") {
-                        LaufMapView(polyline: best.polyline)
-                            .frame(height: 240)
-                            .listRowInsets(EdgeInsets())
-                    }
-                }
-                Section("Route erzeugen") {
-                    Button {
-                        generate()
-                    } label: {
-                        Text(isGenerating
-                             ? "Erzeuge …"
-                             : (settingsStore.routeKind == .loopNoTurnaround ? "3 Rundkurse erzeugen" : "3 Strecken erzeugen"))
-                    }
-                    .disabled(isGenerating || isLocating)
-                    if generationFailed && !isGenerating {
-                        Text(settingsStore.routeKind == .loopNoTurnaround
-                             ? "Keine passende echte Runde gefunden. Tipp: Endabstand auf 300 m stellen (kleine Werte lassen kaum Spielraum), Höhenbudget erhöhen oder einen anderen Startpunkt wählen."
-                             : "Keine passende Strecke im Zielkorridor (±2 %) und Höhenbudget gefunden — bitte Einstellungen anpassen oder Höhen-Daten erneut laden.")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
-                    if let notice = elevationNotice, !results.isEmpty {
-                        HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: "mountain.2")
-                                .foregroundStyle(.orange)
-                            Text(notice)
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                        }
-                    }
-                    ForEach(Array(results.enumerated()), id: \.offset) { index, candidate in
-                        NavigationLink {
-                            if let request = lastRequest {
-                                RouteDetailView(candidate: candidate, request: request)
-                            } else {
-                                RunView(candidate: candidate)
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                let targetDistance = lastRequest?.targetDistanceMeters
-                                    ?? settingsStore.targetKm * 1000
-                                let distanceError = abs(candidate.distanceMeters - targetDistance)
-                                let distanceTolerance = lastRequest?.toleranceMeters
-                                    ?? min(100, max(25, targetDistance * 0.02))
-                                let distanceWarning = distanceError > distanceTolerance
-                                    ? String(format: " · Abweichung %.0f m", distanceError) : ""
-                                Text(String(format: "%d.  %.2f km  (Ziel %.1f km)%@",
-                                            index + 1, candidate.distanceMeters / 1000,
-                                            targetDistance / 1000, distanceWarning))
-                                    .font(.headline)
-                                let loopValid = lastRequest.map { candidate.isValidLoop(for: $0) }
-                                    ?? candidate.loopAnalysis.isSimpleLoop
-                                let gapText: String = {
-                                    guard candidate.routeKind == .loopNoTurnaround,
-                                          candidate.polyline.count > 1 else { return "" }
-                                    let gap = haversineMeters(candidate.polyline[0],
-                                                              candidate.polyline[candidate.polyline.count - 1])
-                                    return gap < 25 ? " · Ende am Start"
-                                                    : String(format: " · Ende %.0f m vor dem Start", gap)
-                                }()
-                                let kindText = candidate.routeKind == .loopNoTurnaround
-                                    ? (loopValid ? "echte Runde\(gapText)" : "Runde ungültig")
-                                    : "Wende erlaubt"
-                                let elevationText = candidate.hasElevationData
-                                    ? String(format: "Anstieg ~%.0f m · Höhenunterschied ~%.0f m",
-                                             candidate.elevationGainMeters, candidate.elevationRangeMeters)
-                                    : "Höhen Daten nicht verfügbar"
-                                let elevationWarning = candidate.hasElevationData
-                                    && candidate.elevationRangeMeters > settingsStore.maxElevationMeters
-                                    ? " · über Höhenbudget!" : ""
-                                let crossingText = candidate.crossings.map { "\($0.count) Überquerungen" }
-                                    ?? "Überquerungen unbekannt"
-                                Text("\(elevationText) · \(candidate.maneuvers.count) Abbiegestellen · \(crossingText) · \(kindText)\(elevationWarning)")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                if let shares = candidate.surfaceShares {
-                                    let top = shares.sorted { $0.value > $1.value }.first
-                                    let sideText = candidate.sideRoadShare.map {
-                                        " · Neben-/Fußwege: \(Int($0 * 100)) %"
-                                    } ?? ""
-                                    Text("Untergrund: überwiegend \(surfaceLabel(for: top?.key ?? "unknown")) \(Int((top?.value ?? 0) * 100)) % · Autostraßen: \(Int((candidate.busyRoadShare ?? 0) * 100)) %\(sideText)")
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    .onDelete { offsets in
-                        results.remove(atOffsets: offsets)
-                    }
-                }
-                Section("Diagnose & Logs") {
-                    if !lastDiagnosticSummary.isEmpty {
-                        Text(lastDiagnosticSummary)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button(isUploadingLogs ? "Upload läuft …" : "Logs jetzt hochladen") {
-                            // Nur der Upload wird ausgelöst. Das Settings-Sheet bleibt
-                            // ausschließlich dem separaten FTP-Button vorbehalten.
-                            Task { @MainActor in
-                                await uploadLogs(reason: "manual")
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isUploadingLogs)
-                        Button("FTP-Einstellungen") {
-                            showingDiagnosticSettings = true
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    Text("Letzter erfolgreicher Upload: \(diagnosticSettings.lastSuccessfulUploadText)")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    if !uploadStatus.isEmpty {
-                        Text(uploadStatus)
-                            .font(.footnote)
-                            .foregroundStyle(isUploadingLogs ? Color.secondary : Color.accentColor)
-                    }
-                    Text("Lokale JSONL-Logs ohne Koordinaten oder Zugangsdaten. Automatischer Upload: \(diagnosticSettings.automaticUpload ? "alle \(diagnosticSettings.intervalMinutes) Min." : "aus").")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if !savedStore.routes.isEmpty {
-                    Section("Favoriten (offline)") {
-                        ForEach(savedStore.routes) { saved in
-                            let candidate = saved.toCandidate()
-                            let req = RouteRequest(
-                                start: saved.polyline.first ?? wienFallback,
-                                targetDistanceMeters: saved.distanceMeters,
-                                maxElevationGainMeters: settingsStore.maxElevationMeters,
-                                maxElevationRangeMeters: settingsStore.maxElevationMeters,
-                                surface: settingsStore.surface,
-                                trafficAvoidance: settingsStore.trafficAvoidance,
-                                routeKind: saved.routeKind,
-                                loopEndToleranceMeters: settingsStore.loopEndToleranceMeters
-                            )
-                            let elevationText = saved.elevationGainMeters >= 0
-                                ? String(format: "Anstieg %.0f m", saved.elevationGainMeters)
-                                : "Höhen unbekannt"
-                            NavigationLink {
-                                RouteDetailView(candidate: candidate, request: req)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(saved.name).font(.headline)
-                                    Text(String(format: "%.2f km · %@ · %@",
-                                                saved.distanceMeters / 1000,
-                                                elevationText,
-                                                saved.routeKind == .loopNoTurnaround ? "Runde" : "Wende"))
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .onDelete { savedStore.delete(at: $0) }
-                    }
-                }
-                Section("Garmin Vivoactive 5") {
-                    Text("Kurs an die Uhr folgt mit der Connect-IQ-App (M4). Datenformat: garmin/COURSE_FORMAT.md")
-                        .foregroundStyle(.secondary)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 20)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("RunningMaps")
+            .navigationBarTitleDisplayMode(.large)
+            .safeAreaInset(edge: .bottom, spacing: 0) { generateBar }
             .onAppear {
                 acquireAtStartIfNeeded()
                 scheduleAutomaticUpload()
@@ -323,6 +78,552 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Karten des Startbildschirms
+
+    /// Startpunkt: Karte oben, darunter eine Zeile mit Status und zwei Aktionen.
+    private var locationCard: some View {
+        RMCard("Startpunkt", systemImage: "location.circle.fill") {
+            LaufMapView(
+                polyline: [],
+                userLocation: displayStart,
+                centerPoint: displayStart ?? wienFallback
+            )
+            .frame(height: 190)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            HStack(alignment: .top, spacing: 8) {
+                if isLocating {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: locationSymbol)
+                        .font(.footnote)
+                        .foregroundStyle(isStartReady ? Color.accentColor : Color.orange)
+                }
+                Text(locationText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+
+            if locationManager.authorization == .denied || locationManager.authorization == .restricted {
+                Label("Standort nicht freigegeben — in den iPhone-Einstellungen erlauben oder Startpunkt auf der Karte wählen.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { @MainActor in await acquireLocationAtStart() }
+                } label: {
+                    Label(isLocating ? "Ermittle …" : "Neu ermitteln", systemImage: "location.fill")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isLocating)
+
+                Button {
+                    showingStartPicker = true
+                } label: {
+                    Label("Karte", systemImage: "mappin.and.ellipse")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isGenerating)
+            }
+
+            if startPointSource.hasPrefix("Karte") {
+                Button {
+                    startPoint = nil
+                    startPointSource = ""
+                } label: {
+                    Label("Manuellen Start verwerfen", systemImage: "arrow.uturn.backward")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+            }
+        }
+    }
+
+    /// Distanz groß, Streckenart als Segmente, Höhen- und Rückweg-Grenze als Chips.
+    private var runCard: some View {
+        RMCard("Dein Lauf", systemImage: "figure.run") {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(String(format: "%.1f", settingsStore.targetKm))
+                    .font(.system(size: 48, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Text("km")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+
+            Slider(value: $settingsStore.targetKm, in: 1...30, step: 0.5)
+                .tint(.accentColor)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([3.0, 5.0, 10.0, 15.0, 21.0], id: \.self) { preset in
+                        ChoiceChip(
+                            title: String(format: "%.0f km", preset),
+                            isSelected: abs(settingsStore.targetKm - preset) < 0.01
+                        ) {
+                            settingsStore.targetKm = preset
+                        }
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+
+            Picker("Streckenart", selection: $settingsStore.routeKind) {
+                ForEach(RouteKind.allCases, id: \.self) { kind in
+                    Text(kind.titleDE).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text(settingsStore.routeKind.detailDE)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            RMValueRow(
+                label: "Höhenunterschied",
+                value: "\(Int(settingsStore.maxElevationMeters)) m",
+                detail: "Höchster minus tiefster Punkt der Runde."
+            )
+            Slider(value: $settingsStore.maxElevationMeters, in: 0...300, step: 10)
+
+            if settingsStore.routeKind == .loopNoTurnaround {
+                Divider()
+                RMValueRow(
+                    label: "Rückweg zum Start",
+                    value: settingsStore.loopEndToleranceMeters < 50
+                        ? "geschlossen"
+                        : "max. \(Int(settingsStore.loopEndToleranceMeters)) m",
+                    detail: "0 m heißt: Die Runde endet wieder am Startpunkt."
+                )
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach([0.0, 100.0, 300.0, 500.0, 1000.0], id: \.self) { meters in
+                            ChoiceChip(
+                                title: meters < 50 ? "geschlossen" : "\(Int(meters)) m",
+                                isSelected: abs(settingsStore.loopEndToleranceMeters - meters) < 1
+                            ) {
+                                settingsStore.loopEndToleranceMeters = meters
+                            }
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+        }
+    }
+
+    /// Feinjustierung: Untergrund und Verkehr, bewusst klein gehalten.
+    private var optionsCard: some View {
+        RMCard("Untergrund & Verkehr", systemImage: "slider.horizontal.3") {
+            HStack {
+                Label("Untergrund", systemImage: "road.lanes")
+                    .font(.subheadline)
+                    .labelStyle(.titleAndIcon)
+                Spacer(minLength: 8)
+                Picker("Untergrund", selection: $settingsStore.surface) {
+                    ForEach(SurfacePreset.allCases, id: \.self) { preset in
+                        Text(preset.titleDE).tag(preset)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+
+            Divider()
+
+            Toggle(isOn: $settingsStore.avoidBusyRoads) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Hauptstraßen meiden")
+                        .font(.subheadline)
+                    Text("Bevorzugt Wohn-, Seiten- und Fußwege")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text("Untergrund und Verkehr beeinflussen nur die Bewertung — Distanz und Höhen bleiben unverändert.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Ergebnisse
+
+    @ViewBuilder
+    private var resultsSection: some View {
+        if isGenerating {
+            RMCard("Suche läuft", systemImage: "point.3.connected.trianglepath.dotted") {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Rundkurse werden gesucht …")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+
+        if let notice = elevationNotice, !results.isEmpty {
+            noticeCard(
+                text: notice,
+                systemImage: "mountain.2.fill",
+                color: .orange
+            )
+        }
+
+        if generationFailed && !isGenerating {
+            noticeCard(
+                text: settingsStore.routeKind == .loopNoTurnaround
+                    ? "Keine Runde gefunden. Tipp: Rückweg auf 300 m stellen, Höhenunterschied erhöhen oder einen anderen Startpunkt wählen."
+                    : "Keine Strecke im Zielkorridor (±2 %) gefunden. Bitte Distanz oder Höhenunterschied anpassen.",
+                systemImage: "exclamationmark.triangle.fill",
+                color: .orange
+            )
+        }
+
+        if let best = results.first {
+            RMCard("Karte", systemImage: "map.fill") {
+                LaufMapView(polyline: best.polyline)
+                    .frame(height: 190)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+
+        if !results.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Vorschläge")
+                        .font(.headline)
+                    Spacer()
+                    Text("\(results.count)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 4)
+
+                ForEach(Array(results.enumerated()), id: \.offset) { index, candidate in
+                    resultCard(index: index, candidate: candidate)
+                }
+            }
+        } else if !isGenerating && !generationFailed {
+            RMCard("Bereit", systemImage: "sparkles") {
+                Text("Distanz wählen und unten auf „Rundkurse suchen\u{201C} tippen. Du bekommst bis zu drei Vorschläge mit Karte.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func resultCard(index: Int, candidate: RouteCandidate) -> some View {
+        let targetDistance = lastRequest?.targetDistanceMeters ?? settingsStore.targetKm * 1000
+        let gap: Double? = {
+            guard candidate.routeKind == .loopNoTurnaround, candidate.polyline.count > 1 else { return nil }
+            return haversineMeters(candidate.polyline[0], candidate.polyline[candidate.polyline.count - 1])
+        }()
+        let loopValid = lastRequest.map { candidate.isValidLoop(for: $0) } ?? candidate.loopAnalysis.isSimpleLoop
+        let topSurface: (key: String, share: Double)? = candidate.surfaceShares?
+            .max(by: { $0.value < $1.value })
+            .map { (key: $0.key, share: $0.value) }
+
+        return NavigationLink {
+            if let request = lastRequest {
+                RouteDetailView(candidate: candidate, request: request)
+            } else {
+                RunView(candidate: candidate)
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Text("\(index + 1)")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 26, height: 26)
+                    .background(Color.accentColor.opacity(0.14), in: Circle())
+
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(String(format: "%.2f km", candidate.distanceMeters / 1000))
+                            .font(.headline)
+                            .monospacedDigit()
+                        Text(String(format: "Ziel %.1f km", targetDistance / 1000))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 6) {
+                        MetricChip(
+                            systemImage: candidate.routeKind == .loopNoTurnaround ? "arrow.triangle.2.circlepath" : "arrow.left.arrow.right",
+                            text: candidate.routeKind == .loopNoTurnaround ? (loopValid ? "Runde" : "ungültig") : "Wende",
+                            tint: candidate.routeKind == .loopNoTurnaround && loopValid ? .green : .orange
+                        )
+                        if let gap {
+                            MetricChip(
+                                systemImage: "flag.checkered",
+                                text: gap < 25 ? "am Start" : String(format: "%.0f m zum Start", gap)
+                            )
+                        }
+                        MetricChip(
+                            systemImage: "mountain.2",
+                            text: candidate.hasElevationData
+                                ? String(format: "%.0f m", candidate.elevationRangeMeters)
+                                : "Höhe ?",
+                            tint: candidate.hasElevationData
+                                && candidate.elevationRangeMeters > requestRangeLimit ? .orange : .secondary
+                        )
+                    }
+
+                    if let topSurface {
+                        Text("\(surfaceLabel(for: topSurface.key)) \(Int(topSurface.share * 100)) % · Autostraßen \(Int((candidate.busyRoadShare ?? 0) * 100)) %")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 4)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                if index < results.count { results.remove(at: index) }
+            } label: {
+                Label("Entfernen", systemImage: "trash")
+            }
+        }
+    }
+
+    private var requestRangeLimit: Double {
+        lastRequest?.maxElevationRangeMeters ?? settingsStore.maxElevationMeters
+    }
+
+    private func noticeCard(text: String, systemImage: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: systemImage)
+                .foregroundStyle(color)
+            Text(text)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(color.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Favoriten
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        if !savedStore.routes.isEmpty {
+            RMCard("Favoriten", systemImage: "star.fill", accent: .yellow) {
+                VStack(spacing: 10) {
+                    ForEach(Array(savedStore.routes.enumerated()), id: \.offset) { index, saved in
+                        NavigationLink {
+                            RouteDetailView(candidate: saved.toCandidate(), request: savedRequest(for: saved))
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(saved.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(savedSubtitle(saved))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                savedStore.delete(at: IndexSet(integer: index))
+                            } label: {
+                                Label("Löschen", systemImage: "trash")
+                            }
+                        }
+                        if index < savedStore.routes.count - 1 {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func savedRequest(for saved: SavedRoute) -> RouteRequest {
+        RouteRequest(
+            start: saved.polyline.first ?? wienFallback,
+            targetDistanceMeters: saved.distanceMeters,
+            maxElevationGainMeters: settingsStore.maxElevationMeters,
+            maxElevationRangeMeters: settingsStore.maxElevationMeters,
+            surface: settingsStore.surface,
+            trafficAvoidance: settingsStore.trafficAvoidance,
+            routeKind: saved.routeKind,
+            loopEndToleranceMeters: settingsStore.loopEndToleranceMeters
+        )
+    }
+
+    private func savedSubtitle(_ saved: SavedRoute) -> String {
+        let elevation = saved.elevationGainMeters >= 0
+            ? String(format: "Anstieg %.0f m", saved.elevationGainMeters)
+            : "Höhen unbekannt"
+        let kind = saved.routeKind == .loopNoTurnaround ? "Runde" : "Wende"
+        return String(format: "%.2f km · %@ · %@", saved.distanceMeters / 1000, elevation, kind)
+    }
+
+    // MARK: - Diagnose
+
+    private var diagnosticsSection: some View {
+        RMCard("Diagnose", systemImage: "wrench.and.screwdriver") {
+            if !lastDiagnosticSummary.isEmpty {
+                Text(lastDiagnosticSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { @MainActor in await uploadLogs(reason: "manual") }
+                } label: {
+                    Label(isUploadingLogs ? "Lädt hoch …" : "Log hochladen", systemImage: "arrow.up.circle")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isUploadingLogs)
+
+                Button {
+                    showingDiagnosticSettings = true
+                } label: {
+                    Label("FTP", systemImage: "gearshape")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+
+            if !uploadStatus.isEmpty {
+                Text(uploadStatus)
+                    .font(.caption)
+                    .foregroundStyle(isUploadingLogs ? Color.secondary : Color.accentColor)
+            }
+
+            DisclosureGroup("Details") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Letzter Upload: \(diagnosticSettings.lastSuccessfulUploadText)")
+                    Text("Automatischer Upload: \(diagnosticSettings.automaticUpload ? "alle \(diagnosticSettings.intervalMinutes) Min." : "aus")")
+                    Text("Lokale JSONL-Logs, ohne Zugangsdaten.")
+                    Text("Kurs für die Garmin Vivoactive 5 folgt mit der Connect-IQ-App (M4).")
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+            }
+            .font(.footnote)
+        }
+    }
+
+    // MARK: - Hauptaktion
+
+    private var generateBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button {
+                generate()
+            } label: {
+                HStack(spacing: 8) {
+                    if isGenerating {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: settingsStore.routeKind == .loopNoTurnaround ? "arrow.triangle.2.circlepath" : "figure.run")
+                    }
+                    Text(generateButtonTitle)
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(isGenerating || isLocating)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+        }
+        .background(.ultraThinMaterial)
+    }
+
+    private var generateButtonTitle: String {
+        if isGenerating { return "Suche läuft …" }
+        return settingsStore.routeKind == .loopNoTurnaround
+            ? String(format: "%.1f-km-Runde suchen", settingsStore.targetKm)
+            : String(format: "%.1f-km-Strecke suchen", settingsStore.targetKm)
+    }
+
+    // MARK: - Standort-Texte
+
+    private var isStartReady: Bool {
+        displayStart != nil && !isLocating
+    }
+
+    private var locationSymbol: String {
+        displayStart == nil ? "location.slash" : "location.fill"
+    }
+
+    private var locationText: String {
+        if isLocating {
+            return "GPS wird ermittelt … im Gebäude kann das etwas dauern."
+        }
+        if let startPoint, startPointSource.hasPrefix("Karte") {
+            return String(format: "Startpunkt auf der Karte gewählt: %.5f, %.5f",
+                          startPoint.latitude, startPoint.longitude)
+        }
+        if let fix = locationManager.lastFix {
+            let grob = fix.accuracyMeters > 65 ? " (grobe Ermittlung)" : ""
+            return String(format: "Aktueller Standort, ±%.0f m%@", fix.accuracyMeters, grob)
+        }
+        return "Noch kein Standort — ermitteln lassen oder auf der Karte wählen."
     }
 
     // MARK: - Standort-Ermittlung
