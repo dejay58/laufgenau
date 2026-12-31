@@ -40,7 +40,6 @@ struct ContentView: View {
                 VStack(spacing: 16) {
                     locationCard
                     runCard
-                    optionsCard
                     resultsSection
                     favoritesSection
                     diagnosticsSection
@@ -152,7 +151,8 @@ struct ContentView: View {
         }
     }
 
-    /// Distanz groß, Streckenart als Segmente, Höhen- und Rückweg-Grenze als Chips.
+    /// Alles zum Lauf in einer Karte: Distanz groß, Streckenart, Höhen- und
+    /// Rückweg-Grenze als Chips, darunter Untergrund und Verkehr.
     private var runCard: some View {
         RMCard("Dein Lauf", systemImage: "figure.run") {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -226,12 +226,9 @@ struct ContentView: View {
                     .padding(.vertical, 1)
                 }
             }
-        }
-    }
 
-    /// Feinjustierung: Untergrund und Verkehr, bewusst klein gehalten.
-    private var optionsCard: some View {
-        RMCard("Untergrund & Verkehr", systemImage: "slider.horizontal.3") {
+            Divider()
+
             HStack {
                 Label("Untergrund", systemImage: "road.lanes")
                     .font(.subheadline)
@@ -246,8 +243,6 @@ struct ContentView: View {
                 .labelsHidden()
             }
 
-            Divider()
-
             Toggle(isOn: $settingsStore.avoidBusyRoads) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Hauptstraßen meiden")
@@ -257,11 +252,6 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-
-            Text("Untergrund und Verkehr beeinflussen nur die Bewertung — Distanz und Höhen bleiben unverändert.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
