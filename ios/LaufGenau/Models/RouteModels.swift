@@ -25,6 +25,49 @@ enum SurfacePreset: String, CaseIterable, Codable, Sendable {
 
 /// Streckenart (Nutzerwahl): echte Runde ohne Wendepunkt — oder einfach
 /// die Zielstrecke, notfalls mit Wende (hin und zurück).
+/// Deutsche Klartext-Labels für die Oberflächenklassen, die Valhalla/Osmium
+/// als rohe Tags liefert (`edge.surface`). Ohne diese Zuordnung stand in der
+/// App „paved_smooth 62 %" — englisch und ohne Erklärung.
+///
+/// Die Klassen decken sich mit dem Tag `surface` aus OpenStreetMap.
+func surfaceLabel(for key: String) -> String {
+    switch key.lowercased() {
+    case "paved_smooth", "paved", "asphalt", "concrete", "concrete:lanes":
+        return key.lowercased() == "paved" ? "Asphalt/Beton" : "Asphalt glatt"
+    case "paved_rough":
+        return "Asphalt rau (Flickwerk)"
+    case "compacted":
+        return "wassergebundene Decke"
+    case "fine_gravel":
+        return "Feinschotter"
+    case "gravel":
+        return "Schotter"
+    case "unpaved", "ground":
+        return "unbefestigt"
+    case "dirt", "earth":
+        return "Erdweg"
+    case "path", "trail":
+        return "Pfad / Trampelpfad"
+    case "grass", "grass_paver":
+        return "Gras"
+    case "sand":
+        return "Sand"
+    case "mud":
+        return "Matsch"
+    case "paving_stones", "sett", "cobblestone":
+        return "Pflastersteine"
+    case "wood", "woodchips":
+        return "Holz / Hackschnitzel"
+    case "impassable":
+        return "unpassierbar"
+    case "unknown", "unbekannt", "":
+        return "unbekannt"
+    default:
+        // Unbekannte Klassen lesbar machen: Unterstriche zu Leerzeichen.
+        return key.replacingOccurrences(of: "_", with: " ")
+    }
+}
+
 enum RouteKind: String, CaseIterable, Sendable {
     case loopNoTurnaround     // echte Runde: kein Kehren/Wenden unterwegs
     case simpleOutAndBack     // einfach Ziel-km, Wende erlaubt

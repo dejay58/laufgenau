@@ -187,7 +187,7 @@ struct ContentView: View {
                                     ? (loopValid ? "echte Runde\(gapText)" : "Runde ungültig")
                                     : "Wende erlaubt"
                                 let elevationText = candidate.hasElevationData
-                                    ? String(format: "Anstieg ~%.0f m · Spannweite ~%.0f m",
+                                    ? String(format: "Anstieg ~%.0f m · Höhenunterschied ~%.0f m",
                                              candidate.elevationGainMeters, candidate.elevationRangeMeters)
                                     : "Höhen Daten nicht verfügbar"
                                 let elevationWarning = candidate.hasElevationData
@@ -203,7 +203,7 @@ struct ContentView: View {
                                     let sideText = candidate.sideRoadShare.map {
                                         " · Neben-/Fußwege: \(Int($0 * 100)) %"
                                     } ?? ""
-                                    Text("Oberfläche (Top): \(top?.key ?? "–") \(Int((top?.value ?? 0) * 100)) % · viel befahren: \(Int((candidate.busyRoadShare ?? 0) * 100)) %\(sideText)")
+                                    Text("Untergrund: überwiegend \(surfaceLabel(for: top?.key ?? "unknown")) \(Int((top?.value ?? 0) * 100)) % · Autostraßen: \(Int((candidate.busyRoadShare ?? 0) * 100)) %\(sideText)")
                                         .font(.footnote).foregroundStyle(.secondary)
                                 }
                             }

@@ -178,7 +178,7 @@ Offene Nutzer-Entscheidungen (s. Fragenchat): Startbasis (Web-Prototyp
 vs. direkt nativ), Garmin-Priorität, Routing-Budget, Apple-Verteilung.
 Danach: M0 starten und im Gedächtnis protokollieren.
 
-## 13. Rundkurs-Algorithmus (Stand 2026-12-30, Version 0.6.2)
+## 13. Rundkurs-Algorithmus (Stand 2026-12-31, Version 0.6.3)
 
 Die Rundkurs-Erzeugung wurde komplett neu aufgebaut, weil die alte Suche
 praktisch jede echte Runde verworfen hat (Diagnose-Logs: 410 von 507
@@ -272,6 +272,26 @@ erlaubten 300 m.
 | Schönbrunn 10 km / 300 m | 2 | 9851 m (0 m) / 9824 m (0 m) |
 
 **6 von 6** Fällen liefern mindestens eine Runde im engen Endabstand.
+
+### 13.3 Erfolg auf dem Gerät (Build 25) und Klartext-Labels (0.6.3)
+
+Log `runningmaps-diagnostics-20261231-061220-1E7C6C8C.jsonl` (Sitzung
+`7A1D043E…`, 05:12:07–05:12:20Z): **3 Ergebnisse, 23 Routing-Aufrufe, 0 Fehler**,
+erste Kandidaten nach 3,3 s. Genau die neue Logik griff:
+
+| Richtung | Schnitt auf exakt 5000 m | startnaher Schnitt | Ergebnis |
+|---|---|---|---|
+| 120° | 5000 m, Rückweg 303,5 m → verworfen | 5052 m, Rückweg **252 m** | angenommen |
+| 180° | 5000 m, Rückweg 305,2 m → verworfen | 5047 m, Rückweg **261 m** | angenommen |
+| 300° | 5000 m, Rückweg 20,7 m | — | angenommen |
+| 0° | geschlossen 4993 m, Rückweg 0 m | — | angenommen |
+
+**0.6.3 — deutsche Klartext-Labels:** `surfaceLabel(for:)` übersetzt die rohen
+Valhalla/OSM-Oberflächen-Tags (`paved_smooth` → „Asphalt glatt", `paved` →
+„Asphalt/Beton", `compacted` → „wassergebundene Decke", `gravel` → „Schotter",
+`unpaved` → „unbefestigt", `paved_rough` → „Asphalt rau (Flickwerk)" …).
+„Spannweite" heißt in der App jetzt **„Höhenunterschied"** (höchster minus
+tiefster Punkt) und ist vom **Anstieg** (Summe aller Bergauf-Meter) abgegrenzt.
 
 Zusätzlich geprüft: Fällt OSRM komplett aus (`url_error_-1`, im Sandkasten
 reproduziert), liefert der Valhalla-Fallback in 3,9 s drei gültige 5-km-Runden.

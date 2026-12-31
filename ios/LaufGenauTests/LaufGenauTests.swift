@@ -395,6 +395,19 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertEqual(ultra.toleranceMeters, 250)
     }
 
+    /// Oberflächen-Klassen aus Valhalla kommen als englische OSM-Tags an —
+    /// in der App müssen sie deutsch und lesbar erscheinen.
+    func testSurfaceLabelsAreGerman() {
+        XCTAssertEqual(surfaceLabel(for: "paved_smooth"), "Asphalt glatt")
+        XCTAssertEqual(surfaceLabel(for: "paved"), "Asphalt/Beton")
+        XCTAssertEqual(surfaceLabel(for: "unpaved"), "unbefestigt")
+        XCTAssertEqual(surfaceLabel(for: "gravel"), "Schotter")
+        XCTAssertEqual(surfaceLabel(for: "compacted"), "wassergebundene Decke")
+        XCTAssertEqual(surfaceLabel(for: "unknown"), "unbekannt")
+        // Unbekannte Klasse bleibt lesbar statt roh mit Unterstrichen
+        XCTAssertEqual(surfaceLabel(for: "some_new_class"), "some new class")
+    }
+
     /// Weicher Endabstand: Der Wunschwert bleibt streng, aber eine Runde mit
     /// längerem Rückweg wird nicht mehr komplett verworfen (Log 2026-12-30:
     /// 315/348 m Rückweg bei 300 m Limit → „keine Route").

@@ -129,7 +129,7 @@ struct RouteDetailView: View {
                 ok: distanceOK
             )
             statBadge(
-                title: "Anstieg / Spannweite",
+                title: "Anstieg / Höhenunterschied",
                 value: candidate.hasElevationData
                     ? String(format: "~%.0f m / ~%.0f m", candidate.elevationGainMeters, candidate.elevationRangeMeters)
                     : "unbekannt",
@@ -153,14 +153,14 @@ struct RouteDetailView: View {
             if let shares = candidate.surfaceShares,
                let top = shares.sorted(by: { $0.value > $1.value }).first {
                 statBadge(
-                    title: "Oberfläche (Top)",
-                    value: "\(top.key) \(Int(top.value * 100)) %",
-                    detail: String(format: "viel befahren: %.0f %%", (candidate.busyRoadShare ?? 0) * 100),
+                    title: "Untergrund",
+                    value: "\(surfaceLabel(for: top.key)) \(Int(top.value * 100)) %",
+                    detail: String(format: "Anteil der Strecke · Autostraßen %.0f %%", (candidate.busyRoadShare ?? 0) * 100),
                     ok: (candidate.busyRoadShare ?? 0) <= 0.15
                 )
             } else {
                 statBadge(
-                    title: "Oberfläche",
+                    title: "Untergrund",
                     value: "unbekannt",
                     detail: "keine OSM-Daten für diese Route",
                     ok: true
@@ -201,11 +201,11 @@ struct RouteDetailView: View {
                     .frame(height: 90)
                 let low = heights.min() ?? 0
                 let high = heights.max() ?? 0
-                Text(String(format: "tiefster Punkt ~%.0f m · höchster ~%.0f m · Spannweite ~%.0f m",
+                Text(String(format: "tiefster Punkt ~%.0f m · höchster ~%.0f m · Unterschied ~%.0f m",
                             low, high, high - low))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Text("Die Spannweite ist die Differenz zwischen höchstem und tiefstem Punkt auf dieser Route – nicht die Straßenbreite und nicht die Routelänge.")
+                Text("Höhenunterschied = höchster minus tiefster Punkt dieser Route. Der Anstieg zählt dagegen alle Bergauf-Meter zusammen und ist deshalb größer.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if model.isLoadingElevation {
