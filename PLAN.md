@@ -178,7 +178,7 @@ Offene Nutzer-Entscheidungen (s. Fragenchat): Startbasis (Web-Prototyp
 vs. direkt nativ), Garmin-Priorität, Routing-Budget, Apple-Verteilung.
 Danach: M0 starten und im Gedächtnis protokollieren.
 
-## 13. Rundkurs-Algorithmus (Stand 2026-12-31, Version 0.6.3)
+## 13. Rundkurs-Algorithmus (Stand 2026-12-31, Version 0.6.4)
 
 Die Rundkurs-Erzeugung wurde komplett neu aufgebaut, weil die alte Suche
 praktisch jede echte Runde verworfen hat (Diagnose-Logs: 410 von 507
@@ -285,6 +285,24 @@ erste Kandidaten nach 3,3 s. Genau die neue Logik griff:
 | 180° | 5000 m, Rückweg 305,2 m → verworfen | 5047 m, Rückweg **261 m** | angenommen |
 | 300° | 5000 m, Rückweg 20,7 m | — | angenommen |
 | 0° | geschlossen 4993 m, Rückweg 0 m | — | angenommen |
+
+### 13.4 Höhenbudget war die letzte harte Kante (0.6.4)
+
+Log `…20261231-062534-6D78EB4.jsonl` (Sitzung `6C535C81…`, 10 km, Toleranz 200,
+Endabstand 300, Höhenbudget 50/50): zwei **vollkommen gültige** Runden gefunden
+und dann verworfen:
+
+| Runde | Länge | Endabstand | Anstieg | Höhenunterschied |
+|---|---|---|---|---|
+| 1 | 10000,00 m | 299,45 m | **87,40 m** | 57,75 m |
+| 2 | 9885,26 m | 0,00 m | **51,00 m** | 38,20 m |
+
+Runde 2 scheiterte an **einem Meter** (51 statt 50) → „keine Route".
+Gegenmaßnahmen: `elevationToleranceMeters = max(10 m, 15 %)` und eine
+dreistufige Auswahl in `ContentView`: (1) im Budget, (2) Budget + Toleranz,
+(3) notfalls die flachste gefundene Runde mit sichtbarem Hinweis
+„über Höhenbudget". Ereignisse: `elevation_tolerance_used`,
+`elevation_relaxed_used`.
 
 **0.6.3 — deutsche Klartext-Labels:** `surfaceLabel(for:)` übersetzt die rohen
 Valhalla/OSM-Oberflächen-Tags (`paved_smooth` → „Asphalt glatt", `paved` →

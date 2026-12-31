@@ -500,9 +500,45 @@ struct ContentView: View {
                 ])
             }
         }
-        // Über dem Budget oder ohne Höhen Daten wird nicht als passende
-        // Route angezeigt. Die Suche versucht vorher weitere Richtungen.
-        results = Array(ranked.filter { elevationOK($0) && $0.hasTargetDistance(for: request) }.prefix(3))
+        // Auswahl in drei Stufen — „keine Route" ist das letzte Mittel:
+        // 1. innerhalb des Höhenbudgets,
+        // 2. innerhalb Budget + Toleranz (DEM-Rauschen, 1–2 m Überschreitung),
+        // 3. notfalls die flachste gefundene Runde mit sichtbarem Hinweis.
+        let usable = ranked.filter { $0.hasTargetDistance(for: request) }
+        let withinBudget = usable.filter(elevationOK)
+        if !withinBudget.isEmpty {
+            results = Array(withinBudget.prefix(3))
+        } else {
+            let tolerance = request.elevationToleranceMeters
+            let withinTolerance = usable.filter {
+                $0.hasElevationData
+                    && $0.elevationGainMeters <= request.maxElevationGainMeters + tolerance
+                    && $0.elevationRangeMeters <= request.maxElevationRangeMeters + tolerance
+            }
+            if !withinTolerance.isEmpty {
+                results = Array(withinTolerance.prefix(3))
+                diagnostics.record(.elevation, "elevation_tolerance_used", fields: [
+                    "count": String(withinTolerance.count),
+                    "tolerance_m": String(format: "%.2f", tolerance),
+                    "best_gain_m": String(format: "%.2f", withinTolerance[0].elevationGainMeters)
+                ])
+            } else {
+                // Flachste Kandidaten zuerst — die Liste zeigt „über Höhenbudget".
+                let flattest = usable.filter { $0.hasElevationData }.sorted {
+                    ($0.elevationGainMeters + $0.elevationRangeMeters)
+                        < ($1.elevationGainMeters + $1.elevationRangeMeters)
+                }
+                results = Array(flattest.prefix(2))
+                if let first = flattest.first {
+                    diagnostics.record(.elevation, "elevation_relaxed_used", fields: [
+                        "count": String(flattest.count),
+                        "gain_m": String(format: "%.2f", first.elevationGainMeters),
+                        "range_m": String(format: "%.2f", first.elevationRangeMeters),
+                        "max_gain_m": String(format: "%.2f", request.maxElevationGainMeters)
+                    ])
+                }
+            }
+        }
         generationFailed = results.isEmpty
         let summary = makeDiagnosticSummary(diagnostics, resultCount: results.count)
         lastDiagnosticSummary = summary

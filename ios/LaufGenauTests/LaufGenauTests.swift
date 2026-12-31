@@ -395,6 +395,24 @@ final class LaufGenauTests: XCTestCase {
         XCTAssertEqual(ultra.toleranceMeters, 250)
     }
 
+    /// Höhenbudget: 1 m über dem Wunsch darf keine Runde vernichten
+    /// (Log 2026-12-31: 10-km-Runde mit 51,00 m Anstieg bei Budget 50 m).
+    func testElevationBudgetTolerance() {
+        func request(gain: Double, range: Double) -> RouteRequest {
+            RouteRequest(
+                start: GeoPoint(latitude: 48.2, longitude: 16.37),
+                targetDistanceMeters: 10000,
+                maxElevationGainMeters: gain, maxElevationRangeMeters: range,
+                surface: .mixed, trafficAvoidance: 0,
+                routeKind: .loopNoTurnaround, loopEndToleranceMeters: 300
+            )
+        }
+        // 15 % von 50 m = 7,5 m, mindestens aber 10 m Toleranz
+        XCTAssertEqual(request(gain: 50, range: 50).elevationToleranceMeters, 10)
+        XCTAssertEqual(request(gain: 200, range: 200).elevationToleranceMeters, 30)
+        XCTAssertEqual(request(gain: 0, range: 0).elevationToleranceMeters, 10)
+    }
+
     /// Oberflächen-Klassen aus Valhalla kommen als englische OSM-Tags an —
     /// in der App müssen sie deutsch und lesbar erscheinen.
     func testSurfaceLabelsAreGerman() {

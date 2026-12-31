@@ -139,6 +139,14 @@ struct RouteRequest: Sendable {
     /// OSRM denselben Start- und Zielpunkt minimal unterschiedlich snapt.
     var effectiveLoopEndToleranceMeters: Double { max(loopEndToleranceMeters, 35) }
 
+    /// Kleine Toleranz auf das Höhenbudget. Das Höhenmodell (DEM) hat selbst
+    /// einige Meter Rauschen, und ein Lauf, der 51 m statt 50 m Anstieg hat,
+    /// ist kein Grund für „keine Route" (Log 2026-12-31: 10-km-Runde mit
+    /// 51,00 m Anstieg bei Budget 50 m wurde komplett verworfen).
+    var elevationToleranceMeters: Double {
+        max(10, 0.15 * max(maxElevationGainMeters, maxElevationRangeMeters))
+    }
+
     /// Weiche Obergrenze für den Endabstand. Der Wert aus den Einstellungen
     /// bleibt der Wunsch; wenn das Straßennetz keinen Schnitt zulässt, der
     /// beides erfüllt (Distanz **und** enger Rückweg), wird eine Runde mit
